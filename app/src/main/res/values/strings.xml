@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">kryptID</string>
+    <string name="hce_service_description">kryptID Contactless Token &amp; Access Pass Emulation</string>
+    <string name="hce_aid_group_description">kryptID Open Contactless &amp; Access Keys</string>
+    <string name="nav_wallet">Vault</string>
+    <string name="nav_nfc_lab">NFC Lab</string>
+    <string name="nav_activity">Ledger</string>
+    <string name="nav_settings">Security</string>
+</resources>

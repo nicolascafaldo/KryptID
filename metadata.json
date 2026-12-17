@@ -1,0 +1,6 @@
+{
+  "name": "kryptID",
+  "description": "Open-source futuristic Android NFC Host Card Emulation (HCE) and local AES-256-GCM encrypted digital pass wallet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
