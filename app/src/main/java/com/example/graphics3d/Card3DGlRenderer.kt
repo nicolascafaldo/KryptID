@@ -553,8 +553,8 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             val hasBack2D = pass.backBarcodeType.is2DSquare && pass.backBarcodeValue.isNotBlank()
 
             // Cards render custom & preset symbols FLAT as part of the base card model!
-            // Compact tokens (Chip, Tag, Coin) get centered relief emblems ONLY when front 2D QR is not occupying the center.
-            val resolvedGlyph = if (pass.assetType != AssetType.CARD && !hasFront2D) {
+            // Compact Key Gen medallions (Chip, Tag, Coin) still get crisp centered relief emblems.
+            val resolvedGlyph = if (pass.assetType != AssetType.CARD) {
                 if (pass.presetSymbolId.isNotBlank()) {
                     PresetSymbolGlyphs.generate(pass.presetSymbolId)
                 } else if (pass.customSymbolData.isNotBlank()) {
@@ -582,18 +582,15 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             } else Pair(null, null)
 
             val frontQr = if (hasFront2D) {
-                val (qx, qy, qSize) = when {
-                    pass.assetType == AssetType.CARD && pass.formFactorIndex != 3 -> {
-                        if (pass.barcodeType == BarcodeType.DATA_MATRIX) {
-                            Triple(hw * 0.72f, hh * 0.04f, minOf(hw, hh) * 0.42f)
-                        } else {
-                            Triple(hw * 0.65f, hh * 0.08f, minOf(hw, hh) * 0.56f)
-                        }
+                val (qx, qy, qSize) = if (pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
+                    if (pass.barcodeType == BarcodeType.DATA_MATRIX) {
+                        // Crisp compact square Data Matrix positioned cleanly at right-middle clear of top-right emblem
+                        Triple(hw * 0.72f, hh * 0.04f, minOf(hw, hh) * 0.42f)
+                    } else {
+                        Triple(hw * 0.65f, hh * 0.08f, minOf(hw, hh) * 0.56f)
                     }
-                    pass.assetType == AssetType.COIN -> Triple(0f, hh * 0.09f, minOf(hw, hh) * 0.56f)
-                    pass.assetType == AssetType.CHIP -> Triple(0f, hh * 0.12f, minOf(hw, hh) * 0.54f)
-                    pass.assetType == AssetType.TAG -> Triple(0f, hh * 0.08f, minOf(hw, hh) * 0.60f)
-                    else -> Triple(0f, hh * 0.08f, minOf(hw, hh) * 0.58f)
+                } else {
+                    if (resolvedGlyph != null) Triple(0f, 0f, 0f) else Triple(0f, hh * 0.06f, minOf(hw, hh) * 0.60f)
                 }
                 if (qSize > 0.05f) {
                     Card3DMeshAssets.buildExtrudedQrMesh(

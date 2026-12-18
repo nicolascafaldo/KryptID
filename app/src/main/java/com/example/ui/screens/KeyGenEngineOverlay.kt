@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,7 +15,6 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,19 +25,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MonetizationOn
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -64,7 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,31 +66,20 @@ import com.example.data.model.WalletPass
 import com.example.ui.components.Interactive3DCardStage
 import com.example.ui.components.rememberCard3DRotationController
 import com.example.ui.theme.LightInk
-import com.example.ui.theme.MarathonCyan
+import com.example.ui.theme.MarathonCobalt
 import com.example.ui.theme.MarathonVolt
-import com.example.util.KeyAssetMode
 import com.example.util.KeyGenEngine
 import com.example.util.KeyHashAlgorithm
 import kotlin.random.Random
 
-private enum class TokenBuilderTab(
-    val label: String,
-    val icon: ImageVector,
-    val testTag: String
-) {
-    CONTENT("Content", Icons.Filled.EditNote, "keygen_tab_content"),
-    DESIGN("Design", Icons.Filled.Palette, "keygen_tab_design"),
-    EXTRAS("Extras", Icons.Filled.Tune, "keygen_tab_extras")
-}
-
 /**
- * 100% Offline 3D Token & Key Generator.
+ * 100% Offline Cryptographic Key Gen Engine.
  *
- * Lets the user save ANY real-world credential — Password/PIN, QR Code/Link, Phrase/Note,
- * Real-World Item/Serial, OR optional Cryptographic Key/Hash — onto compact 3D hardware assets:
- * - Key CHIPS (100 dedicated Chip styles + 10 Chip 3D form factors)
- * - Key TAGS  (100 dedicated Tag styles + 10 Tag 3D form factors)
- * - Key COINS (100 dedicated Coin styles + 10 Coin 3D form factors)
+ * Mints custom entered keys and cryptographic hashes (SHA-256, SHA-384, SHA-512, HMAC-SHA256,
+ * PBKDF2-SHA256, Raw Hex) into compact 3D hardware assets:
+ * - Key CHIPS (100 dedicated Chip styles + 10 Chip 3D form factors with metallic IC pins)
+ * - Key TAGS  (100 dedicated Tag styles + 10 Tag 3D form factors with machined keyring eyelets)
+ * - Key COINS (100 dedicated Coin styles + 10 Coin 3D form factors with milled reeds / collars)
  */
 @Composable
 fun KeyGenEngineOverlay(
@@ -110,18 +88,15 @@ fun KeyGenEngineOverlay(
 ) {
     BackHandler(onBack = onDismiss)
 
-    var activeTab by remember { mutableStateOf(TokenBuilderTab.CONTENT) }
-    var mode by remember { mutableStateOf(KeyAssetMode.PASSWORD) }
     var assetType by remember { mutableStateOf(AssetType.CHIP) }
     var formFactorIndex by remember { mutableIntStateOf(0) }
     var styleId by remember { mutableIntStateOf(0) }
 
-    var title by remember { mutableStateOf("") }
-    var labelOrIssuer by remember { mutableStateOf("") }
-    var primaryValue by remember { mutableStateOf("") }
-    var secondaryDetail by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("VAULT KEY") }
+    var issuer by remember { mutableStateOf("LOCAL CIPHER") }
+    var rawKeyInput by remember { mutableStateOf(KeyGenEngine.generateRandomSecret(16)) }
+    var saltInput by remember { mutableStateOf("") }
     var algorithm by remember { mutableStateOf(KeyHashAlgorithm.SHA_256) }
-
     var language by remember { mutableStateOf(CardLanguage.ENGLISH) }
     var presetSymbolId by remember { mutableStateOf(PresetSymbol.KEY_BIT.id) }
     var customFrontText by remember { mutableStateOf("") }
@@ -144,24 +119,20 @@ fun KeyGenEngineOverlay(
         }
     }
 
-    val liveDigest = remember(mode, primaryValue, secondaryDetail, algorithm) {
-        if (mode == KeyAssetMode.CRYPTO_KEY) {
-            KeyGenEngine.computeDigest(primaryValue, secondaryDetail, algorithm)
-        } else null
+    val liveDigest = remember(rawKeyInput, saltInput, algorithm) {
+        KeyGenEngine.computeDigest(rawKeyInput, saltInput, algorithm)
     }
 
-    val effectiveQrEnabled = mode == KeyAssetMode.QR_CODE || enableQr
     val previewPass = remember(
-        mode, title, labelOrIssuer, primaryValue, secondaryDetail, algorithm,
+        title, issuer, rawKeyInput, saltInput, algorithm,
         assetType, formFactorIndex, styleId, language,
-        presetSymbolId, customFrontText, customBackText, effectiveQrEnabled, enableNfc
+        presetSymbolId, customFrontText, customBackText, enableQr, enableNfc
     ) {
-        KeyGenEngine.buildTokenAssetPass(
-            mode = mode,
+        KeyGenEngine.buildKeyAssetPass(
             title = title,
-            labelOrIssuer = labelOrIssuer,
-            primaryValue = primaryValue,
-            secondaryDetail = secondaryDetail,
+            issuer = issuer,
+            rawKeyInput = rawKeyInput,
+            saltOrContext = saltInput,
             algorithm = algorithm,
             assetType = assetType,
             formFactorIndex = formFactorIndex,
@@ -170,7 +141,7 @@ fun KeyGenEngineOverlay(
             presetSymbolId = presetSymbolId,
             customFrontText = customFrontText,
             customBackText = customBackText,
-            enableQr = effectiveQrEnabled,
+            enableQr = enableQr,
             enableNfc = enableNfc
         )
     }
@@ -185,10 +156,9 @@ fun KeyGenEngineOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .displayCutoutPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            // Clean Header
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -199,20 +169,20 @@ fun KeyGenEngineOverlay(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = MarathonVolt,
+                        color = MarathonCobalt,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.2.dp, LightInk)
+                        border = BorderStroke(1.5.dp, LightInk)
                     ) {
                         Text(
-                            text = "KEY & TOKEN",
+                            text = "KEY GEN ENGINE",
                             style = MaterialTheme.typography.labelMedium,
-                            color = LightInk,
-                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                     Text(
-                        text = "${assetType.shortLabel} · #${styleId + 1}/100",
+                        text = "${assetType.displayName} · #${styleId + 1}/100",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -222,15 +192,15 @@ fun KeyGenEngineOverlay(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("keygen_close_button")
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close Token Creator")
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel Key Generation")
                 }
             }
 
-            // Live 3D Hardware Preview (freely rotatable + tap-to-focus)
+            // Live 3D Hardware Preview of the Chip / Tag / Coin
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(196.dp)
+                    .height(210.dp)
             ) {
                 Interactive3DCardStage(
                     pass = previewPass,
@@ -239,27 +209,40 @@ fun KeyGenEngineOverlay(
                 )
             }
 
-            // 3-Tab Workspace Switcher (Content · Design · Extras) — eliminates scrolling clutter
+            // Asset Type Switcher: CHIP / TAG / COIN (each has its OWN 100 styles & 10 form factors!)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TokenBuilderTab.entries.forEach { tab ->
-                    val selected = activeTab == tab
+                listOf(
+                    Triple(AssetType.CHIP, "KEY CHIP", Icons.Filled.Memory),
+                    Triple(AssetType.TAG, "KEY TAG", Icons.Filled.Tag),
+                    Triple(AssetType.COIN, "KEY COIN", Icons.Filled.MonetizationOn)
+                ).forEach { (type, label, icon) ->
+                    val selected = assetType == type
                     Surface(
-                        onClick = { activeTab = tab },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        color = if (selected) MarathonVolt else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
-                            width = if (selected) 1.6.dp else 1.dp,
+                            width = if (selected) 2.2.dp else 1.2.dp,
                             color = if (selected) LightInk else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag(tab.testTag)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (assetType != type) {
+                                    assetType = type
+                                    formFactorIndex = 0
+                                    styleId = 0
+                                    selectedFamily = "ALL"
+                                    styleSearch = ""
+                                }
+                            }
+                            .testTag("keygen_type_${type.name.lowercase()}")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxSize(),
@@ -267,558 +250,341 @@ fun KeyGenEngineOverlay(
                             horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) LightInk else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = tab.label.uppercase(),
+                                text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                color = if (selected) LightInk else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
                 }
             }
 
-            // Focused Tab Content
-            AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "keygen_tab_transition",
+            // Scrollable Key & Design Controls
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) { tab ->
-                when (tab) {
-                    TokenBuilderTab.CONTENT -> {
-                        Column(
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Key Secret & Hash Controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { if (it.length <= 24) title = it },
+                        label = { Text("Key Name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("keygen_title_input")
+                    )
+                    OutlinedTextField(
+                        value = issuer,
+                        onValueChange = { if (it.length <= 20) issuer = it },
+                        label = { Text("Domain / Issuer") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("keygen_issuer_input")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = rawKeyInput,
+                        onValueChange = { rawKeyInput = it },
+                        label = { Text("Custom Secret Key / Phrase / Hex") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("keygen_secret_input")
+                    )
+                    OutlinedButton(
+                        onClick = { rawKeyInput = KeyGenEngine.generateRandomSecret(20) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("keygen_random_secret")
+                    ) {
+                        Icon(Icons.Filled.Casino, contentDescription = "Generate Random Secret", modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                OutlinedTextField(
+                    value = saltInput,
+                    onValueChange = { saltInput = it },
+                    label = { Text("Optional Salt / Context (HMAC & PBKDF2)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("keygen_salt_input")
+                )
+
+                // Hash Algorithm Selector
+                Text(
+                    text = "HASH / KEY DERIVATION ALGORITHM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    KeyHashAlgorithm.entries.forEach { alg ->
+                        FilterChip(
+                            selected = algorithm == alg,
+                            onClick = { algorithm = alg },
+                            label = { Text(alg.shortCode, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                // Live Hash Digest Readout
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "${algorithm.displayName.uppercase()} OUTPUT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = liveDigest.fullHashHex.chunked(32).take(2).joinToString("\n"),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // 10 Dedicated 3D Form Factors for the active Key Type
+                Text(
+                    text = "10 ${assetType.displayName.uppercase()} 3D FORM FACTORS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(formFactors, key = { it.index }) { form ->
+                        val selected = formFactorIndex == form.index
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = if (selected) 2.2.dp else 1.2.dp,
+                                color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .width(142.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { formFactorIndex = form.index }
+                                .testTag("keygen_form_${form.index}")
                         ) {
-                            // 3D Asset Body Selector: CHIP / TAG / COIN
-                            Text(
-                                text = "3D HARDWARE FORMAT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    Triple(AssetType.CHIP, "CHIP", Icons.Filled.Memory),
-                                    Triple(AssetType.TAG, "TAG", Icons.Filled.Tag),
-                                    Triple(AssetType.COIN, "COIN", Icons.Filled.MonetizationOn)
-                                ).forEach { (type, label, icon) ->
-                                    val selected = assetType == type
-                                    Surface(
-                                        onClick = {
-                                            if (assetType != type) {
-                                                assetType = type
-                                                formFactorIndex = 0
-                                                styleId = 0
-                                                selectedFamily = "ALL"
-                                                styleSearch = ""
-                                            }
-                                        },
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(
-                                            width = if (selected) 2.dp else 1.dp,
-                                            color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("keygen_type_${type.name.lowercase()}")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Payload Mode Selector — Crypto Key is OPTIONAL!
-                            Text(
-                                text = "WHAT ARE YOU SAVING?",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf(
-                                    KeyAssetMode.PASSWORD to Icons.Filled.Lock,
-                                    KeyAssetMode.QR_CODE to Icons.Filled.QrCode2,
-                                    KeyAssetMode.PHRASE to Icons.Filled.EditNote,
-                                    KeyAssetMode.REAL_ITEM to Icons.AutoMirrored.Filled.Label,
-                                    KeyAssetMode.CRYPTO_KEY to Icons.Filled.Key
-                                ).forEach { (m, icon) ->
-                                    val selected = mode == m
-                                    Surface(
-                                        onClick = {
-                                            mode = m
-                                            if (m == KeyAssetMode.QR_CODE) {
-                                                enableQr = true
-                                            }
-                                            if (m == KeyAssetMode.CRYPTO_KEY && primaryValue.isBlank()) {
-                                                primaryValue = KeyGenEngine.generateRandomSecret(16)
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (selected) MarathonCyan.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(
-                                            width = if (selected) 1.8.dp else 1.dp,
-                                            color = if (selected) MarathonCyan else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("keygen_mode_${m.name.lowercase()}")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = if (selected) MarathonCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = m.shortLabel.uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Mode-Specific Clean Input Form
-                            val titleLabel = when (mode) {
-                                KeyAssetMode.PASSWORD -> "Name (e.g. Home Wi-Fi, Door PIN)"
-                                KeyAssetMode.QR_CODE -> "QR Name (e.g. Website, Guest Wi-Fi)"
-                                KeyAssetMode.PHRASE -> "Phrase Title (e.g. Gate Code, Backup)"
-                                KeyAssetMode.REAL_ITEM -> "Item Name (e.g. Bike Serial, Key Fob)"
-                                KeyAssetMode.CRYPTO_KEY -> "Key Name"
-                            }
-                            val issuerLabel = when (mode) {
-                                KeyAssetMode.PASSWORD -> "Account / Username (optional)"
-                                KeyAssetMode.QR_CODE -> "Label / Category (optional)"
-                                KeyAssetMode.PHRASE -> "Category / Tag (optional)"
-                                KeyAssetMode.REAL_ITEM -> "Location / Owner (optional)"
-                                KeyAssetMode.CRYPTO_KEY -> "Domain / Issuer"
-                            }
-                            val valueLabel = when (mode) {
-                                KeyAssetMode.PASSWORD -> "Password, PIN, or Combo"
-                                KeyAssetMode.QR_CODE -> "QR Content, URL, or Text"
-                                KeyAssetMode.PHRASE -> "Saved Phrase or Note"
-                                KeyAssetMode.REAL_ITEM -> "Serial Number, Tag ID, or Code"
-                                KeyAssetMode.CRYPTO_KEY -> "Secret Key / Input"
-                            }
-
-                            OutlinedTextField(
-                                value = title,
-                                onValueChange = { if (it.length <= 28) title = it },
-                                label = { Text(titleLabel) },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("keygen_title_input")
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = primaryValue,
-                                    onValueChange = { primaryValue = it },
-                                    label = { Text(valueLabel) },
-                                    singleLine = mode != KeyAssetMode.PHRASE && mode != KeyAssetMode.QR_CODE,
-                                    maxLines = if (mode == KeyAssetMode.PHRASE || mode == KeyAssetMode.QR_CODE) 3 else 1,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("keygen_secret_input")
-                                )
-                                if (mode == KeyAssetMode.PASSWORD || mode == KeyAssetMode.CRYPTO_KEY) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            primaryValue = if (mode == KeyAssetMode.PASSWORD) {
-                                                KeyGenEngine.generateReadablePassword(14)
-                                            } else {
-                                                KeyGenEngine.generateRandomSecret(20)
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .height(54.dp)
-                                            .testTag("keygen_random_secret")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Casino,
-                                            contentDescription = if (mode == KeyAssetMode.PASSWORD) "Generate Password" else "Generate Random Secret",
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = labelOrIssuer,
-                                onValueChange = { if (it.length <= 26) labelOrIssuer = it },
-                                label = { Text(issuerLabel) },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("keygen_issuer_input")
-                            )
-
-                            // Optional Extra / Salt Field
-                            val detailLabel = when (mode) {
-                                KeyAssetMode.PASSWORD -> "Hint or Note (optional)"
-                                KeyAssetMode.QR_CODE -> "Short Description (optional)"
-                                KeyAssetMode.PHRASE -> "Context / Extra Note (optional)"
-                                KeyAssetMode.REAL_ITEM -> "Extra Detail (optional)"
-                                KeyAssetMode.CRYPTO_KEY -> "Optional Salt / Context (HMAC & PBKDF2)"
-                            }
-                            OutlinedTextField(
-                                value = secondaryDetail,
-                                onValueChange = { secondaryDetail = it },
-                                label = { Text(detailLabel) },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("keygen_salt_input")
-                            )
-
-                            // Cryptographic controls ONLY appear when user chooses Crypto Key mode!
-                            if (mode == KeyAssetMode.CRYPTO_KEY) {
+                            Column(modifier = Modifier.padding(9.dp)) {
                                 Text(
-                                    text = "HASH / KEY DERIVATION",
+                                    text = "${form.index + 1}. ${form.name}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    KeyHashAlgorithm.entries.forEach { alg ->
-                                        FilterChip(
-                                            selected = algorithm == alg,
-                                            onClick = { algorithm = alg },
-                                            label = { Text(alg.shortCode, style = MaterialTheme.typography.labelSmall) },
-                                            modifier = Modifier.height(48.dp)
-                                        )
-                                    }
-                                }
-
-                                if (liveDigest != null) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "${algorithm.displayName.uppercase()} OUTPUT",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary
-                                            )
-                                            Text(
-                                                text = liveDigest.fullHashHex.chunked(32).take(2).joinToString("\n"),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    }
-                                }
-                            } else if (mode != KeyAssetMode.QR_CODE) {
-                                // Handy inline toggle so users can also put a scannable QR on any Password / Phrase / Item
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Show 3D Scannable QR on Front", style = MaterialTheme.typography.labelMedium)
-                                    Switch(checked = enableQr, onCheckedChange = { enableQr = it })
-                                }
+                                Text(
+                                    text = form.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-
-                            Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
+                }
 
-                    TokenBuilderTab.DESIGN -> {
-                        Column(
+                // 100 Dedicated Styles & Themes for the active Key Type
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = styleSearch,
+                        onValueChange = { styleSearch = it },
+                        placeholder = { Text("Search 100 ${assetType.displayName} styles...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { styleId = Random.nextInt(100) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("keygen_shuffle_style")
+                    ) {
+                        Icon(Icons.Filled.Shuffle, contentDescription = "Random Style", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    families.forEach { fam ->
+                        FilterChip(
+                            selected = selectedFamily == fam,
+                            onClick = { selectedFamily = fam },
+                            label = { Text(fam, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = "${assetType.displayName.uppercase()} STYLES (${filteredStyles.size} / 100)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(filteredStyles, key = { it.id }) { spec ->
+                        val selected = styleId == spec.id
+                        Surface(
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                width = if (selected) 2.2.dp else 1.2.dp,
+                                color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .width(124.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { styleId = spec.id }
+                                .testTag("keygen_style_${spec.id}")
                         ) {
-                            Text(
-                                text = "10 ${assetType.displayName.uppercase()} 3D SHAPES",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(formFactors, key = { it.index }) { form ->
-                                    val selected = formFactorIndex == form.index
-                                    Surface(
-                                        onClick = { formFactorIndex = form.index },
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(
-                                            width = if (selected) 2.dp else 1.dp,
-                                            color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .width(148.dp)
-                                            .testTag("keygen_form_${form.index}")
-                                    ) {
-                                        Column(modifier = Modifier.padding(11.dp)) {
-                                            Text(
-                                                text = "${form.index + 1}. ${form.name}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = form.subtitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.primaryHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
+                                    Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.secondaryHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
+                                    Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.accentHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
                                 }
-                            }
-
-                            Text(
-                                text = "100 ${assetType.displayName.uppercase()} STYLES (${filteredStyles.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                OutlinedTextField(
-                                    value = styleSearch,
-                                    onValueChange = { styleSearch = it },
-                                    placeholder = { Text("Search ${assetType.shortLabel.lowercase()} styles...") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                Text(
+                                    text = "#${spec.id + 1} ${spec.name}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                OutlinedButton(
-                                    onClick = { styleId = Random.nextInt(100) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .height(52.dp)
-                                        .testTag("keygen_shuffle_style")
-                                ) {
-                                    Icon(Icons.Filled.Shuffle, contentDescription = "Random Style", modifier = Modifier.size(18.dp))
-                                }
                             }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                families.forEach { fam ->
-                                    FilterChip(
-                                        selected = selectedFamily == fam,
-                                        onClick = { selectedFamily = fam },
-                                        label = { Text(fam, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.height(48.dp)
-                                    )
-                                }
-                            }
-
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(filteredStyles, key = { it.id }) { spec ->
-                                    val selected = styleId == spec.id
-                                    Surface(
-                                        onClick = { styleId = spec.id },
-                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(
-                                            width = if (selected) 2.dp else 1.dp,
-                                            color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
-                                        ),
-                                        modifier = Modifier
-                                            .width(128.dp)
-                                            .testTag("keygen_style_${spec.id}")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.primaryHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
-                                                Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.secondaryHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
-                                                Box(modifier = Modifier.size(20.dp).clip(CircleShape).background(Color(spec.accentHex)).border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape))
-                                            }
-                                            Text(
-                                                text = "#${spec.id + 1} ${spec.name}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
+                }
 
-                    TokenBuilderTab.EXTRAS -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "CENTER EMBLEM (WHEN QR IS OFF)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                FilterChip(
-                                    selected = presetSymbolId.isBlank(),
-                                    onClick = { presetSymbolId = "" },
-                                    label = { Text("None", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(48.dp)
-                                )
-                                PresetSymbol.entries.forEach { sym ->
-                                    FilterChip(
-                                        selected = presetSymbolId == sym.id,
-                                        onClick = { presetSymbolId = sym.id },
-                                        label = { Text(sym.displayName, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.height(48.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "LANGUAGE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CardLanguage.entries.forEach { lang ->
-                                    FilterChip(
-                                        selected = language == lang,
-                                        onClick = { language = lang },
-                                        label = { Text(lang.nativeName, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.height(48.dp)
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = customFrontText,
-                                    onValueChange = { if (it.length <= 20) customFrontText = it },
-                                    label = { Text("Front Engraving") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = customBackText,
-                                    onValueChange = { if (it.length <= 24) customBackText = it },
-                                    label = { Text("Back Engraving") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            if (mode != KeyAssetMode.QR_CODE) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Embed 3D Scannable QR", style = MaterialTheme.typography.labelMedium)
-                                    Switch(checked = enableQr, onCheckedChange = { enableQr = it })
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Enable NFC Contactless Token", style = MaterialTheme.typography.labelMedium)
-                                Switch(checked = enableNfc, onCheckedChange = { enableNfc = it })
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                        }
+                // 3D Preset Emblem Symbol + Language
+                Text(
+                    text = "3D EMBOSSED EMBLEM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PresetSymbol.entries.forEach { sym ->
+                        FilterChip(
+                            selected = presetSymbolId == sym.id,
+                            onClick = { presetSymbolId = sym.id },
+                            label = { Text(sym.displayName, style = MaterialTheme.typography.labelSmall) }
+                        )
                     }
+                }
+
+                Text(
+                    text = "LANGUAGE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CardLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = language == lang,
+                            onClick = { language = lang },
+                            label = { Text(lang.nativeName, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customFrontText,
+                        onValueChange = { if (it.length <= 20) customFrontText = it },
+                        label = { Text("Front Engraving") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = customBackText,
+                        onValueChange = { if (it.length <= 24) customBackText = it },
+                        label = { Text("Back Engraving") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Embed 3D Raised Hash QR", style = MaterialTheme.typography.labelMedium)
+                    Switch(checked = enableQr, onCheckedChange = { enableQr = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Enable NFC Contactless Key Token", style = MaterialTheme.typography.labelMedium)
+                    Switch(checked = enableNfc, onCheckedChange = { enableNfc = it })
                 }
             }
 
@@ -842,7 +608,7 @@ fun KeyGenEngineOverlay(
                 Button(
                     onClick = { onSaveKeyAsset(previewPass) },
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.8.dp, LightInk),
+                    border = BorderStroke(2.dp, LightInk),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MarathonVolt,
                         contentColor = LightInk
@@ -852,17 +618,9 @@ fun KeyGenEngineOverlay(
                         .height(50.dp)
                         .testTag("keygen_mint_button")
                 ) {
-                    Icon(
-                        imageVector = if (mode == KeyAssetMode.QR_CODE) Icons.Filled.QrCode2 else Icons.Filled.Key,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "SAVE ${assetType.shortLabel}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("MINT ${assetType.shortLabel}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }

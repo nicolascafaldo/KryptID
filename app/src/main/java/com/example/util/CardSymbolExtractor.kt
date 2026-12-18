@@ -62,18 +62,25 @@ object CardSymbolExtractor {
             mapBmp.getPixels(mapPixels, 0, MAP_W, 0, 0, MAP_W, MAP_H)
             mapBmp.recycle()
 
-            // 1. Build exclusion mask for component-level rejection (NEVER slice through the middle of a symbol!)
+            // 1. Build exclusion mask (text lines, barcodes, smart chip, narrow 3%/4% outer frame rim so corner logos aren't clipped!)
             val excluded = BooleanArray(MAP_W * MAP_H)
-            val marginX = (MAP_W * 0.025f).toInt()
-            val marginY = (MAP_H * 0.030f).toInt()
+            val marginX = (MAP_W * 0.03f).toInt()
+            val marginY = (MAP_H * 0.04f).toInt()
+            for (y in 0 until MAP_H) {
+                for (x in 0 until MAP_W) {
+                    if (x < marginX || x >= MAP_W - marginX || y < marginY || y >= MAP_H - marginY) {
+                        excluded[y * MAP_W + x] = true
+                    }
+                }
+            }
 
             val scaleX = MAP_W.toFloat() / srcW
             val scaleY = MAP_H.toFloat() / srcH
             for (rect in excludedRects) {
-                val left = ((rect.left * scaleX).toInt() - 2).coerceIn(0, MAP_W - 1)
-                val top = ((rect.top * scaleY).toInt() - 2).coerceIn(0, MAP_H - 1)
-                val right = ((rect.right * scaleX).toInt() + 2).coerceIn(0, MAP_W - 1)
-                val bottom = ((rect.bottom * scaleY).toInt() + 2).coerceIn(0, MAP_H - 1)
+                val left = ((rect.left * scaleX).toInt() - 4).coerceIn(0, MAP_W - 1)
+                val top = ((rect.top * scaleY).toInt() - 4).coerceIn(0, MAP_H - 1)
+                val right = ((rect.right * scaleX).toInt() + 4).coerceIn(0, MAP_W - 1)
+                val bottom = ((rect.bottom * scaleY).toInt() + 4).coerceIn(0, MAP_H - 1)
                 for (y in top..bottom) {
                     val row = y * MAP_W
                     for (x in left..right) {
@@ -128,10 +135,11 @@ object CardSymbolExtractor {
                 0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)
             }
 
-            for (y in marginY until MAP_H - marginY) {
+            for (y in 1 until MAP_H - 1) {
                 val gy = (y * gridRows / MAP_H).coerceIn(0, gridRows - 1)
-                for (x in marginX until MAP_W - marginX) {
+                for (x in 1 until MAP_W - 1) {
                     val idx = y * MAP_W + x
+                    if (excluded[idx]) continue
                     val gx = (x * gridCols / MAP_W).coerceIn(0, gridCols - 1)
                     val cIdx = gy * gridCols + gx
 
@@ -151,11 +159,12 @@ object CardSymbolExtractor {
                 }
             }
 
-            // 4. Bridge small 1px gaps so multi-part symbols stay grouped into one complete, un-cut emblem
+            // 4. Bridge small 1px gaps so multi-part symbols stay grouped into one cohesive emblem
             val bridged = BooleanArray(MAP_W * MAP_H)
-            for (y in marginY until MAP_H - marginY) {
-                for (x in marginX until MAP_W - marginX) {
+            for (y in 1 until MAP_H - 1) {
+                for (x in 1 until MAP_W - 1) {
                     val idx = y * MAP_W + x
+                    if (excluded[idx]) continue
                     if (fgMask[idx]) {
                         bridged[idx] = true
                     } else {
@@ -191,7 +200,6 @@ object CardSymbolExtractor {
                     var maxY = y
                     var area = 0
                     var fgCoreCount = 0
-                    var excludedOverlap = 0
                     var edgeSum = 0f
 
                     while (queue.isNotEmpty()) {
@@ -199,10 +207,7 @@ object CardSymbolExtractor {
                         val cx = cur % MAP_W
                         val cy = cur / MAP_W
                         area++
-                        if (fgMask[cur]) {
-                            fgCoreCount++
-                            if (excluded[cur]) excludedOverlap++
-                        }
+                        if (fgMask[cur]) fgCoreCount++
                         edgeSum += edgeMap[cur]
 
                         if (cx < minX) minX = cx
@@ -210,9 +215,9 @@ object CardSymbolExtractor {
                         if (cy < minY) minY = cy
                         if (cy > maxY) maxY = cy
 
-                        for (ny in max(marginY, cy - 2)..min(MAP_H - marginY - 1, cy + 2)) {
+                        for (ny in max(1, cy - 2)..min(MAP_H - 2, cy + 2)) {
                             val row = ny * MAP_W
-                            for (nx in max(marginX, cx - 2)..min(MAP_W - marginX - 1, cx + 2)) {
+                            for (nx in max(1, cx - 2)..min(MAP_W - 2, cx + 2)) {
                                 val nIdx = row + nx
                                 if (bridged[nIdx] && !visited[nIdx]) {
                                     visited[nIdx] = true
@@ -221,15 +226,6 @@ object CardSymbolExtractor {
                             }
                         }
                     }
-
-                    // Reject components that belong to OCR text/barcode/chip (never slice them in half!)
-                    val overlapRatio = excludedOverlap.toFloat() / fgCoreCount.coerceAtLeast(1)
-                    if (overlapRatio > 0.18f) continue
-
-                    // Reject decorative stripes/ribbons bleeding off the card edges so we never extract cut-off ribbon pieces!
-                    val touchesOuterBorder = minX <= marginX + 1 || maxX >= MAP_W - marginX - 2 ||
-                        minY <= marginY + 1 || maxY >= MAP_H - marginY - 2
-                    if (touchesOuterBorder) continue
 
                     val bw = maxX - minX + 1
                     val bh = maxY - minY + 1
@@ -308,8 +304,8 @@ object CardSymbolExtractor {
             val relH = winMapRect.height().toFloat() / MAP_H
             val detectedNormScale = max(relW * 0.92f, relH * 0.68f).coerceIn(0.14f, 0.32f)
 
-            // 7. Crop winning emblem with generous padding so outer curves/strokes are NEVER cut off!
-            val padMap = 6
+            // 7. Crop winning emblem from high-res source bitmap and vectorize into crisp 64x64 3-color flat glyph
+            val padMap = 2
             val srcLeft = (((winMapRect.left - padMap).coerceAtLeast(0)) / scaleX).toInt().coerceIn(0, srcW - 2)
             val srcTop = (((winMapRect.top - padMap).coerceAtLeast(0)) / scaleY).toInt().coerceIn(0, srcH - 2)
             val srcRight = (((winMapRect.right + padMap).coerceAtMost(MAP_W)) / scaleX).toInt().coerceIn(srcLeft + 2, srcW)
@@ -334,8 +330,7 @@ object CardSymbolExtractor {
     }
 
     /**
-     * Converts a cropped card emblem into a crisp 96x96 3-color palette-mapped flat glyph with
-     * generous 6px safe inner margin so NO outer curve or stroke is ever clipped:
+     * Converts a cropped card emblem into a crisp 64x64 3-color palette-mapped flat glyph:
      * 0 = transparent background, 1 = card secondary color, 2 = card accent color, 3 = card ink color.
      */
     private fun vectorizeToFlatGlyph(
@@ -344,46 +339,36 @@ object CardSymbolExtractor {
         accentHex: Long?
     ): ByteArray? {
         val maxDim = max(crop.width, crop.height).coerceAtLeast(1)
-        val innerMax = GLYPH_SIZE - 12
-        val targetW = ((crop.width.toFloat() / maxDim) * innerMax).toInt().coerceIn(14, innerMax)
-        val targetH = ((crop.height.toFloat() / maxDim) * innerMax).toInt().coerceIn(14, innerMax)
+        val innerMax = GLYPH_SIZE - 4
+        val targetW = ((crop.width.toFloat() / maxDim) * innerMax).toInt().coerceIn(12, innerMax)
+        val targetH = ((crop.height.toFloat() / maxDim) * innerMax).toInt().coerceIn(12, innerMax)
 
         val scaled = crop.scale(targetW, targetH)
         val px = IntArray(targetW * targetH)
         scaled.getPixels(px, 0, targetW, 0, 0, targetW, targetH)
         scaled.recycle()
 
-        // Estimate background color via dominant color bin (histogram mode) of the 2px outer perimeter ring
-        // so stray edge shadows or nearby tints NEVER pollute the background color and eat into the logo!
-        val perimBins = HashMap<Int, Int>()
-        val perimR = HashMap<Int, Long>()
-        val perimG = HashMap<Int, Long>()
-        val perimB = HashMap<Int, Long>()
-        var bestBin = 0
-        var bestBinCount = -1
+        // Estimate background color from the crop's outer perimeter ring
+        var bgR = 0f
+        var bgG = 0f
+        var bgB = 0f
+        var bgCount = 0
         for (y in 0 until targetH) {
             for (x in 0 until targetW) {
-                if (x <= 1 || y <= 1 || x >= targetW - 2 || y >= targetH - 2) {
+                if (x == 0 || y == 0 || x == targetW - 1 || y == targetH - 1) {
                     val p = px[y * targetW + x]
-                    val r = Color.red(p)
-                    val g = Color.green(p)
-                    val b = Color.blue(p)
-                    val bin = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-                    val c = (perimBins[bin] ?: 0) + 1
-                    perimBins[bin] = c
-                    perimR[bin] = (perimR[bin] ?: 0L) + r
-                    perimG[bin] = (perimG[bin] ?: 0L) + g
-                    perimB[bin] = (perimB[bin] ?: 0L) + b
-                    if (c > bestBinCount) {
-                        bestBinCount = c
-                        bestBin = bin
-                    }
+                    bgR += Color.red(p)
+                    bgG += Color.green(p)
+                    bgB += Color.blue(p)
+                    bgCount++
                 }
             }
         }
-        val bgR = if (bestBinCount > 0) (perimR[bestBin] ?: 0L).toFloat() / bestBinCount else 255f
-        val bgG = if (bestBinCount > 0) (perimG[bestBin] ?: 0L).toFloat() / bestBinCount else 255f
-        val bgB = if (bestBinCount > 0) (perimB[bestBin] ?: 0L).toFloat() / bestBinCount else 255f
+        if (bgCount > 0) {
+            bgR /= bgCount
+            bgG /= bgCount
+            bgB /= bgCount
+        }
 
         // Compute color distance of every pixel from perimeter background + adaptive threshold
         val dists = FloatArray(targetW * targetH)

@@ -196,34 +196,25 @@ object CardCloneAnalyzer {
         val finalStyleId = if (strongBrandMatch && dbRec != null) dbRec.styleId else skin.matchedStyleId
         val finalFormFactor = if (strongBrandMatch && dbRec != null) dbRec.formFactorIndex else skin.matchedFormFactorIndex
 
-        // Never let a corner brand logo drift into the center, AND if 100k DB draws a crisp top-right dual swoosh,
-        // discard any accidental cropped ribbon fragment from that zone so the vector ribbon & top-left logo stay pristine!
-        val extractedIsTopRightRibbonOverlap = strongBrandMatch && dbRec != null &&
-            dbRec.ribbonStyle == "TOP_RIGHT_DUAL_SWOOSH" &&
-            dbRec.logoAnchor == "TOP_LEFT" &&
-            extractedSymbol != null &&
-            extractedSymbol.normX > 0.50f && extractedSymbol.normY < 0.44f
-
-        val effectiveSymbol = if (extractedIsTopRightRibbonOverlap) null else extractedSymbol
-
-        val extractedIsCenterDrift = effectiveSymbol != null &&
-            effectiveSymbol.normX in 0.34f..0.66f &&
-            effectiveSymbol.normY in 0.30f..0.68f
+        // Never let a corner brand logo drift into the center; guide anchor using 100k DB when matched!
+        val extractedIsCenterDrift = extractedSymbol != null &&
+            extractedSymbol.normX in 0.34f..0.66f &&
+            extractedSymbol.normY in 0.30f..0.68f
         val finalSymbolPosX = when {
-            strongBrandMatch && dbRec != null && (effectiveSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormX
-            effectiveSymbol != null -> effectiveSymbol.normX
+            strongBrandMatch && dbRec != null && (extractedSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormX
+            extractedSymbol != null -> extractedSymbol.normX
             dbRec != null -> dbRec.logoNormX
             else -> 0.16f
         }
         val finalSymbolPosY = when {
-            strongBrandMatch && dbRec != null && (effectiveSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormY
-            effectiveSymbol != null -> effectiveSymbol.normY
+            strongBrandMatch && dbRec != null && (extractedSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormY
+            extractedSymbol != null -> extractedSymbol.normY
             dbRec != null -> dbRec.logoNormY
             else -> 0.17f
         }
         val finalSymbolScale = when {
-            strongBrandMatch && dbRec != null && (effectiveSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormScale
-            effectiveSymbol != null -> effectiveSymbol.normScale
+            strongBrandMatch && dbRec != null && (extractedSymbol == null || extractedIsCenterDrift) -> dbRec.logoNormScale
+            extractedSymbol != null -> extractedSymbol.normScale
             dbRec != null -> dbRec.logoNormScale
             else -> 0.22f
         }
@@ -241,18 +232,6 @@ object CardCloneAnalyzer {
             parsed.issuer
         }
 
-        // Remove any stray OCR note that simply duplicates the matched brand/issuer mark (e.g., "AAA" / "AA")
-        val brandUpper = if (strongBrandMatch && dbRec != null) dbRec.brand.trim().uppercase() else ""
-        val cleanedFrontNotes = parsed.cleanFrontNotes.filterNot { ln ->
-            val up = ln.trim().uppercase()
-            (brandUpper.isNotBlank() && (up == brandUpper || (brandUpper.length >= 3 && up.length == 2 && brandUpper.startsWith(up)))) ||
-                up == finalIssuer.uppercase()
-        }
-        val cleanedBackNotes = parsed.cleanBackNotes.filterNot { ln ->
-            val up = ln.trim().uppercase()
-            (brandUpper.isNotBlank() && up == brandUpper) || up == finalIssuer.uppercase()
-        }
-
         val finalDbBrand = if (strongBrandMatch && dbRec != null) dbMatch.matchedLabel else ""
         val finalDbRibbon = when {
             strongBrandMatch && dbRec != null -> dbRec.ribbonStyle
@@ -261,7 +240,7 @@ object CardCloneAnalyzer {
         }
         val finalDbIssuerPlacement = when {
             strongBrandMatch && dbRec != null -> dbRec.issuerPlacement
-            effectiveSymbol != null && finalSymbolPosX < 0.32f && finalSymbolPosY < 0.34f -> "NEXT_TO_TOP_LEFT_LOGO"
+            extractedSymbol != null && finalSymbolPosX < 0.32f && finalSymbolPosY < 0.34f -> "NEXT_TO_TOP_LEFT_LOGO"
             else -> "TOP_LEFT"
         }
         val finalDbSymbolStyle = if (strongBrandMatch && dbRec != null) dbRec.symbolStyle else ""
@@ -273,7 +252,7 @@ object CardCloneAnalyzer {
                 add(skin.matchedStyleName)
             }
             add("${skin.distinctColorCount} Colors")
-            if (effectiveSymbol != null) add(effectiveSymbol.label)
+            if (extractedSymbol != null) add(extractedSymbol.label)
             if (parsed.detectedNumber.isNotBlank()) add("# ${parsed.detectedNumber.take(22)}")
             if (frontBarcode != null) add("Front ${frontBarcode.type.displayName}")
             if (backBarcode != null) add("Back ${backBarcode.type.displayName}")
@@ -302,8 +281,8 @@ object CardCloneAnalyzer {
             matchedFormFactorIndex = finalFormFactor,
             customFrontText = "",
             customBackText = "",
-            customSymbolData = effectiveSymbol?.glyphData.orEmpty(),
-            customSymbolLabel = effectiveSymbol?.label.orEmpty(),
+            customSymbolData = extractedSymbol?.glyphData.orEmpty(),
+            customSymbolLabel = extractedSymbol?.label.orEmpty(),
             customSymbolPosX = finalSymbolPosX,
             customSymbolPosY = finalSymbolPosY,
             customSymbolScale = finalSymbolScale,
@@ -311,8 +290,8 @@ object CardCloneAnalyzer {
             dbRibbonStyle = finalDbRibbon,
             dbIssuerPlacement = finalDbIssuerPlacement,
             dbSymbolStyle = finalDbSymbolStyle,
-            rawFrontOcrLines = cleanedFrontNotes,
-            rawBackOcrLines = cleanedBackNotes,
+            rawFrontOcrLines = parsed.cleanFrontNotes,
+            rawBackOcrLines = parsed.cleanBackNotes,
             summaryMessage = summaryParts.joinToString(" · ")
         )
     }

@@ -15,23 +15,6 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Payload modes supported by the Chip / Tag / Coin generator.
- * Cryptographic hashing is completely optional — users can also save plain passwords/PINs,
- * raw QR codes/URLs, real-world phrases/notes, or physical item serials/tags verbatim.
- */
-enum class KeyAssetMode(
-    val displayName: String,
-    val shortLabel: String,
-    val badgeTag: String
-) {
-    PASSWORD("Password / PIN", "Password", "PASSWORD"),
-    QR_CODE("QR Code / Link", "QR Code", "QR CODE"),
-    PHRASE("Phrase / Note", "Phrase", "PHRASE"),
-    REAL_ITEM("Real-World Item", "Item Tag", "ITEM TAG"),
-    CRYPTO_KEY("Crypto Key / Hash", "Crypto Key", "CRYPTO")
-}
-
 enum class KeyHashAlgorithm(val displayName: String, val shortCode: String) {
     SHA_256("SHA-256 Digest", "SHA256"),
     SHA_512("SHA-512 Digest", "SHA512"),
@@ -48,27 +31,18 @@ data class GeneratedKeyDigest(
 )
 
 /**
- * 100% Offline Token & Key Generation Engine.
- * Packages passwords, QR codes, phrases, real-world item IDs, OR optional cryptographic keys/hashes
- * into compact 3D hardware assets (Chip, Tag, or Coin) with 100 dedicated styles and 10 form factors per type.
+ * 100% Offline Cryptographic Key & Hash Generation Engine.
+ * Produces real cryptographic digests / keys locally and packages them into compact 3D hardware
+ * assets (Chip, Tag, or Coin) with their own dedicated 100 styles and 10 form factors per type.
  */
 object KeyGenEngine {
 
     private val secureRandom = SecureRandom()
-    private const val PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#\$%&*"
 
     fun generateRandomSecret(byteLength: Int = 24): String {
         val bytes = ByteArray(byteLength)
         secureRandom.nextBytes(bytes)
         return bytes.joinToString("") { "%02X".format(it) }
-    }
-
-    fun generateReadablePassword(length: Int = 16): String {
-        val sb = StringBuilder(length)
-        repeat(length) {
-            sb.append(PASSWORD_ALPHABET[secureRandom.nextInt(PASSWORD_ALPHABET.length)])
-        }
-        return sb.toString()
     }
 
     fun computeDigest(
@@ -107,139 +81,6 @@ object KeyGenEngine {
             algorithm = algorithm,
             fullHashHex = fullHex,
             shortFingerprint = fingerprint
-        )
-    }
-
-    fun buildTokenAssetPass(
-        mode: KeyAssetMode,
-        title: String,
-        labelOrIssuer: String,
-        primaryValue: String,
-        secondaryDetail: String = "",
-        algorithm: KeyHashAlgorithm = KeyHashAlgorithm.SHA_256,
-        assetType: AssetType,
-        formFactorIndex: Int,
-        styleId: Int,
-        language: CardLanguage,
-        presetSymbolId: String,
-        customFrontText: String,
-        customBackText: String,
-        enableQr: Boolean,
-        enableNfc: Boolean
-    ): WalletPass {
-        if (mode == KeyAssetMode.CRYPTO_KEY) {
-            return buildKeyAssetPass(
-                title = title,
-                issuer = labelOrIssuer,
-                rawKeyInput = primaryValue,
-                saltOrContext = secondaryDetail,
-                algorithm = algorithm,
-                assetType = assetType,
-                formFactorIndex = formFactorIndex,
-                styleId = styleId,
-                language = language,
-                presetSymbolId = presetSymbolId,
-                customFrontText = customFrontText,
-                customBackText = customBackText,
-                enableQr = enableQr,
-                enableNfc = enableNfc
-            )
-        }
-
-        val safeType = if (assetType == AssetType.CARD) AssetType.CHIP else assetType
-        val style = AssetDesignCatalog.styleFor(safeType, styleId)
-        val form = AssetDesignCatalog.formFactorFor(safeType, formFactorIndex)
-
-        val cleanValue = primaryValue.trim()
-        val cleanLabel = labelOrIssuer.trim()
-        val cleanDetail = secondaryDetail.trim()
-
-        val defaultTitle = when (mode) {
-            KeyAssetMode.PASSWORD -> "SAVED PASSWORD"
-            KeyAssetMode.QR_CODE -> "QR TOKEN"
-            KeyAssetMode.PHRASE -> "SAVED PHRASE"
-            KeyAssetMode.REAL_ITEM -> "ITEM TAG"
-            KeyAssetMode.CRYPTO_KEY -> "VAULT KEY"
-        }
-        val effectiveTitle = title.trim().ifBlank { defaultTitle }
-        val effectiveIssuer = cleanLabel.ifBlank { mode.badgeTag }
-
-        val shouldAttachQr = (mode == KeyAssetMode.QR_CODE || enableQr) && cleanValue.isNotBlank()
-        val fieldsMap = LinkedHashMap<String, String>().apply {
-            put("MODE", mode.displayName)
-            when (mode) {
-                KeyAssetMode.PASSWORD -> {
-                    if (cleanLabel.isNotBlank()) put("ACCOUNT", cleanLabel)
-                    if (cleanValue.isNotBlank()) put("PASSWORD", cleanValue)
-                    if (cleanDetail.isNotBlank()) put("HINT", cleanDetail)
-                }
-                KeyAssetMode.QR_CODE -> {
-                    if (cleanValue.isNotBlank()) put("QR PAYLOAD", cleanValue)
-                    if (cleanDetail.isNotBlank()) put("NOTE", cleanDetail)
-                }
-                KeyAssetMode.PHRASE -> {
-                    if (cleanValue.isNotBlank()) put("PHRASE", cleanValue)
-                    if (cleanDetail.isNotBlank()) put("CONTEXT", cleanDetail)
-                }
-                KeyAssetMode.REAL_ITEM -> {
-                    if (cleanValue.isNotBlank()) put("ID / SERIAL", cleanValue)
-                    if (cleanLabel.isNotBlank()) put("OWNER / PLACE", cleanLabel)
-                    if (cleanDetail.isNotBlank()) put("DETAIL", cleanDetail)
-                }
-                KeyAssetMode.CRYPTO_KEY -> Unit
-            }
-            put("FORM", "${safeType.displayName} · ${form.name}")
-        }
-
-        val subtitleText = when {
-            cleanLabel.isNotBlank() -> cleanLabel
-            cleanDetail.isNotBlank() -> cleanDetail
-            cleanValue.isNotBlank() -> cleanValue.take(28)
-            else -> mode.displayName
-        }
-
-        val backBody = listOf(cleanValue, cleanDetail)
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString("\n")
-
-        return WalletPass(
-            title = effectiveTitle,
-            issuer = effectiveIssuer,
-            subtitle = subtitleText,
-            category = when {
-                enableNfc -> PassCategory.CONTACTLESS_TOKEN
-                mode == KeyAssetMode.REAL_ITEM -> PassCategory.TRANSIT_ACCESS
-                else -> PassCategory.PERSONAL_INFO
-            },
-            assetType = safeType,
-            formFactorIndex = form.index,
-            styleId = style.id,
-            patternMotif = style.motif,
-            fontStyle = style.fontStyle,
-            language = language,
-            presetSymbolId = presetSymbolId,
-            customFrontText = customFrontText.trim(),
-            customBackText = customBackText.trim(),
-            keyAlgorithm = mode.badgeTag,
-            keyHashHex = "",
-            hasChip = false,
-            hasMagstripe = false,
-            isNfcEnabled = enableNfc,
-            virtualTokenId = cleanValue.ifBlank { effectiveTitle },
-            hceSecretHex = if (enableNfc) VaultCryptoEngine.generateRandomHex(32) else "",
-            barcodeType = if (shouldAttachQr) BarcodeType.QR_CODE else BarcodeType.NONE,
-            barcodeValue = if (shouldAttachQr) cleanValue else "",
-            backBarcodeType = BarcodeType.NONE,
-            backBarcodeValue = "",
-            fields = fieldsMap,
-            notes = cleanValue,
-            backNotes = backBody,
-            primaryHex = style.primaryHex,
-            secondaryHex = style.secondaryHex,
-            accentHex = style.accentHex,
-            skinStyle = HoloSkinStyle.CIRCUIT_PRISM,
-            colorLayout = style.colorLayout
         )
     }
 

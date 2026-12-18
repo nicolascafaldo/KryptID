@@ -22,7 +22,6 @@ import com.example.data.model.PassCategory
 import com.example.data.model.PatternMotif
 import com.example.data.model.WalletPass
 import com.example.util.BarcodeEngine
-import com.example.util.CardOcrEngine
 import com.example.util.CardSymbolExtractor
 import com.example.util.DecodedSymbolGlyph
 import com.example.util.FreehandCodec
@@ -397,20 +396,15 @@ object Card3DTextureGenerator {
             })
         }
 
-        // Top Issuer header: shifts cleanly to the right of any Top-Left logo so it NEVER overlaps the emblem or swoosh!
+        // Top Issuer header: shifts cleanly to the right of any Top-Left logo so it NEVER covers the brand emblem!
         val hasTopLeftLogo = (drawnLogoRect != null && drawnLogoRect.centerX() < w * 0.36f && drawnLogoRect.centerY() < h * 0.36f) ||
             (pass.dbIssuerPlacement == "NEXT_TO_TOP_LEFT_LOGO" && drawnLogoRect != null)
         val issuerLeft = if (hasTopLeftLogo) {
-            (drawnLogoRect.right + 16f).coerceIn(w * 0.22f, w * 0.38f)
+            (drawnLogoRect!!.right + 18f).coerceIn(w * 0.22f, w * 0.34f)
         } else {
             padX
         }
-        val hasTopRightSwoosh = pass.dbRibbonStyle == "TOP_RIGHT_DUAL_SWOOSH"
-        val issuerRightLimit = when {
-            isArmed -> w - 224f
-            hasTopRightSwoosh -> w * 0.56f
-            else -> w * 0.72f
-        }
+        val issuerRightLimit = if (isArmed) w - 224f else w * 0.72f
         if (issuerText.isNotBlank()) {
             val badgeMaxTextW = (issuerRightLimit - issuerLeft - 40f).coerceAtLeast(w * 0.28f)
             val badgeTextPaint = fitPaintToWidth(
@@ -504,38 +498,29 @@ object Card3DTextureGenerator {
         val midStartX = if (pass.hasChip) w * 0.295f else padX
         val midMaxW = ((if (hasRightGraphic) w * 0.68f else w - padX) - midStartX).coerceAtLeast(w * 0.30f)
 
-        val issuerTokens = issuerText.split(Regex("[^A-Z0-9]+")).filter { it.length >= 2 }.toSet()
         val frontInfoLines = buildList {
             val seen = HashSet<String>()
-            fun pushLine(s: String, isAccentTier: Boolean = false, bypassNoiseFilter: Boolean = false) {
+            fun pushLine(s: String, isAccentTier: Boolean = false) {
                 val clean = s.trim()
                 if (clean.isBlank()) return
                 val up = clean.uppercase()
                 if (up == issuerText || up == pass.title.uppercase()) return
-                if (!bypassNoiseFilter) {
-                    if (up in issuerTokens || (up.length <= 4 && issuerText.contains(up))) return
-                    if (CardOcrEngine.isLikelyGibberishText(clean)) return
-                }
                 if (seen.add(up)) add(clean to isAccentTier)
             }
-            if (pass.customFrontText.isNotBlank()) pushLine(pass.customFrontText, false, bypassNoiseFilter = true)
+            if (pass.customFrontText.isNotBlank()) pushLine(pass.customFrontText, false)
             // Front notes (service lines, phone, membership length) in natural order
             pass.notes.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(3).forEach { ln ->
                 pushLine(ln, false)
             }
             // Show PHONE field in upper-mid block if present on card front
             pass.fields.entries.firstOrNull { it.key.equals("PHONE", ignoreCase = true) }?.value?.let { phone ->
-                pushLine(phone, false, bypassNoiseFilter = true)
+                pushLine(phone, false)
             }
-            if (pass.subtitle.isNotBlank()) pushLine(pass.subtitle, true, bypassNoiseFilter = true)
+            if (pass.subtitle.isNotBlank()) pushLine(pass.subtitle, true)
         }.take(4)
 
         val midStepY = if (frontInfoLines.size >= 4) h * 0.056f else h * 0.068f
-        val topLeftLogoBottom = if (hasTopLeftLogo) drawnLogoRect.bottom else 0f
-        val midStartY = maxOf(
-            if (hasTopLeftLogo) h * 0.295f else h * 0.280f,
-            topLeftLogoBottom + h * 0.044f
-        ).coerceAtMost(h * 0.355f)
+        val midStartY = if (hasTopLeftLogo) h * 0.295f else h * 0.280f
         frontInfoLines.forEachIndexed { idx, (rawText, isAccentTier) ->
             val ly = midStartY + idx * midStepY
             if (ly <= h * 0.545f) {
@@ -840,57 +825,23 @@ object Card3DTextureGenerator {
             drawNfcWaveEmblem(albedoCanvas, heightCanvas, w * 0.86f, h * 0.140f, minD * 0.042f, ink)
         }
 
-        val hasFrontQr = pass.barcodeType.is2DSquare && pass.barcodeValue.isNotBlank()
-        if (hasFrontQr) {
-            val qrPadSide = minD * 0.34f
-            val qrCy = h * 0.44f
-            val qrPad = RectF(cx - qrPadSide * 0.5f, qrCy - qrPadSide * 0.5f, cx + qrPadSide * 0.5f, qrCy + qrPadSide * 0.5f)
-            albedoCanvas.drawRoundRect(qrPad, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-            albedoCanvas.drawRoundRect(qrPad, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(ink, 82); style = Paint.Style.STROKE; strokeWidth = 2.5f
-            })
-        }
-
         // Lower info panel with soft contrast plate
-        val infoPlate = RectF(w * 0.09f, h * 0.605f, w * 0.91f, h * 0.920f)
+        val infoPlate = RectF(w * 0.09f, h * 0.585f, w * 0.91f, h * 0.920f)
         albedoCanvas.drawRoundRect(infoPlate, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(primary, 152) })
 
-        val safeChipW = w * 0.76f
-        // Physically raised 3D chip title + saved value (only chunk-by-4 for hex hashes!)
-        val titleStr = pass.title.uppercase().take(18)
-        val titlePaint = fitPaintToWidth(
-            makeFontPaint(displayTf, pass.fontStyle, minD * 0.068f, ink).apply { textAlign = Paint.Align.CENTER },
-            titleStr,
-            safeChipW,
-            minScale = 0.56f
-        )
-        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, titleStr, cx, h * 0.680f, titlePaint, ink, isBright)
+        // Physically raised 3D chip title + key fingerprint + issuer/custom engraving
+        val titlePaint = makeFontPaint(displayTf, pass.fontStyle, minD * 0.072f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, pass.title.uppercase().take(13), cx, h * 0.665f, titlePaint, ink, isBright)
 
-        val valueLine = if (pass.keyHashHex.isNotBlank()) {
-            pass.keyHashHex.uppercase().take(16).chunked(4).joinToString(" ")
-        } else {
-            pass.virtualTokenId.ifBlank { embossedNumber }.trim().take(22)
-        }
-        if (valueLine.isNotBlank()) {
-            val numPaint = fitPaintToWidth(
-                makeFontPaint(mono, pass.fontStyle, minD * 0.048f, ink).apply { textAlign = Paint.Align.CENTER },
-                valueLine,
-                safeChipW,
-                minScale = 0.54f
-            )
-            drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, valueLine, cx, h * 0.785f, numPaint, ink, isBright)
-        }
+        val hashLine = (pass.keyHashHex.ifBlank { embossedNumber }).uppercase().take(16).chunked(4).joinToString(" ")
+        val numPaint = makeFontPaint(mono, pass.fontStyle, minD * 0.050f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, hashLine, cx, h * 0.775f, numPaint, ink, isBright)
 
         val footText = pass.customFrontText.ifBlank {
             pass.subtitle.ifBlank { pass.issuer }
-        }.uppercase().take(20)
-        val footPaint = fitPaintToWidth(
-            makeFontPaint(mono, pass.fontStyle, minD * 0.038f, ink).apply { textAlign = Paint.Align.CENTER },
-            footText,
-            safeChipW,
-            minScale = 0.58f
-        )
-        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, footText, cx, h * 0.878f, footPaint, ink, isBright)
+        }.uppercase().take(18)
+        val footPaint = makeFontPaint(mono, pass.fontStyle, minD * 0.040f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, footText, cx, h * 0.875f, footPaint, ink, isBright)
     }
 
     private fun renderTagFront(
@@ -942,58 +893,24 @@ object Card3DTextureGenerator {
             drawNfcWaveEmblem(albedoCanvas, heightCanvas, w * 0.82f, h * 0.285f, w * 0.055f, ink)
         }
 
-        val hasFrontQr = pass.barcodeType.is2DSquare && pass.barcodeValue.isNotBlank()
-        if (hasFrontQr) {
-            val qrPadSide = minOf(w, h) * 0.68f
-            val qrCy = h * 0.46f
-            val qrPad = RectF(cx - qrPadSide * 0.5f, qrCy - qrPadSide * 0.5f, cx + qrPadSide * 0.5f, qrCy + qrPadSide * 0.5f)
-            albedoCanvas.drawRoundRect(qrPad, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-            albedoCanvas.drawRoundRect(qrPad, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(ink, 82); style = Paint.Style.STROKE; strokeWidth = 2.5f
-            })
-        }
-
         // Soft contrast backplate behind lower raised text
-        val textPlate = RectF(w * 0.12f, h * 0.625f, w * 0.88f, h * 0.900f)
+        val textPlate = RectF(w * 0.12f, h * 0.565f, w * 0.88f, h * 0.900f)
         albedoCanvas.drawRoundRect(textPlate, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(primary, 146) })
 
-        val safeTagW = w * 0.70f
-        val titleStr = pass.title.uppercase().take(16)
-        val titlePaint = fitPaintToWidth(
-            makeFontPaint(displayTf, pass.fontStyle, w * 0.078f, ink).apply { textAlign = Paint.Align.CENTER },
-            titleStr,
-            safeTagW,
-            minScale = 0.56f
-        )
-        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, titleStr, cx, h * 0.690f, titlePaint, ink, isBright)
+        val titlePaint = makeFontPaint(displayTf, pass.fontStyle, w * 0.084f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, pass.title.uppercase().take(12), cx, h * 0.642f, titlePaint, ink, isBright)
 
-        val code = if (pass.keyHashHex.isNotBlank()) {
-            pass.keyHashHex.uppercase().take(12).chunked(4).joinToString(" ")
-        } else {
-            pass.virtualTokenId.ifBlank { embossedNumber }.trim().take(20)
-        }
-        if (code.isNotBlank()) {
-            val numPaint = fitPaintToWidth(
-                makeFontPaint(mono, pass.fontStyle, w * 0.056f, ink).apply { textAlign = Paint.Align.CENTER },
-                code,
-                safeTagW,
-                minScale = 0.54f
-            )
-            drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, code, cx, h * 0.772f, numPaint, ink, isBright)
-        }
+        val code = (pass.keyHashHex.ifBlank { embossedNumber }).uppercase().take(12).chunked(4).joinToString(" ")
+        val numPaint = makeFontPaint(mono, pass.fontStyle, w * 0.062f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, code, cx, h * 0.742f, numPaint, ink, isBright)
 
-        val subLine = pass.customFrontText.ifBlank { pass.subtitle.ifBlank { pass.issuer } }.uppercase().take(18)
-        val botPaint = fitPaintToWidth(
-            makeFontPaint(mono, pass.fontStyle, w * 0.044f, ink).apply { textAlign = Paint.Align.CENTER },
-            subLine,
-            safeTagW,
-            minScale = 0.58f
-        )
-        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, subLine, cx, h * 0.840f, botPaint, ink, isBright)
+        val subLine = pass.customFrontText.ifBlank { pass.subtitle.ifBlank { pass.issuer } }.uppercase().take(15)
+        val botPaint = makeFontPaint(mono, pass.fontStyle, w * 0.048f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, subLine, cx, h * 0.828f, botPaint, ink, isBright)
 
-        val footTag = if (pass.isNfcEnabled) "NFC · ATC ${"%03d".format(pass.atc)}" else pass.keyAlgorithm.ifBlank { pass.language.keyWord }.uppercase()
-        val fPaint = makeFontPaint(mono, pass.fontStyle, w * 0.038f, withAlpha(ink, 210)).apply { textAlign = Paint.Align.CENTER }
-        albedoCanvas.drawText(footTag.take(16), cx, h * 0.886f, fPaint)
+        val footTag = if (pass.isNfcEnabled) "NFC · ATC ${"%03d".format(pass.atc)}" else pass.language.keyWord.uppercase()
+        val fPaint = makeFontPaint(mono, pass.fontStyle, w * 0.040f, withAlpha(ink, 210)).apply { textAlign = Paint.Align.CENTER }
+        albedoCanvas.drawText(footTag.take(16), cx, h * 0.884f, fPaint)
     }
 
     private fun renderCoinFront(
@@ -1030,57 +947,23 @@ object Card3DTextureGenerator {
             drawNfcWaveEmblem(albedoCanvas, heightCanvas, cx, h * 0.148f, w * 0.032f, ink)
         }
 
-        // Center medallion pedestal ring OR crisp pure-white quiet-zone pad behind 3D QR
-        val hasFrontQr = pass.barcodeType.is2DSquare && pass.barcodeValue.isNotBlank()
-        if (hasFrontQr) {
-            val qrPadSide = minOf(w, h) * 0.34f
-            val qrCy = h * 0.455f
-            val qrPad = RectF(cx - qrPadSide * 0.5f, qrCy - qrPadSide * 0.5f, cx + qrPadSide * 0.5f, qrCy + qrPadSide * 0.5f)
-            albedoCanvas.drawRoundRect(qrPad, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-            albedoCanvas.drawRoundRect(qrPad, 10f, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(ink, 82); style = Paint.Style.STROKE; strokeWidth = 2.5f
-            })
-        } else {
-            albedoCanvas.drawCircle(cx, h * 0.445f, r * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(ink, 24); style = Paint.Style.FILL
-            })
-            heightCanvas.drawCircle(cx, h * 0.445f, r * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(156, 156, 156); style = Paint.Style.STROKE; strokeWidth = 5f
-            })
-        }
+        // Subtle center medallion pedestal ring behind 3D Symbol / QR
+        albedoCanvas.drawCircle(cx, h * 0.445f, r * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(ink, 24); style = Paint.Style.FILL
+        })
+        heightCanvas.drawCircle(cx, h * 0.445f, r * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(156, 156, 156); style = Paint.Style.STROKE; strokeWidth = 5f
+        })
 
-        val safeCoinW = w * 0.58f
-        val titleStr = pass.title.uppercase().take(16)
-        val titlePaint = fitPaintToWidth(
-            makeFontPaint(displayTf, pass.fontStyle, w * 0.064f, ink).apply { textAlign = Paint.Align.CENTER },
-            titleStr,
-            safeCoinW,
-            minScale = 0.56f
-        )
-        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, titleStr, cx, h * 0.678f, titlePaint, ink, isBright)
+        val titlePaint = makeFontPaint(displayTf, pass.fontStyle, w * 0.070f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, pass.title.uppercase().take(12), cx, h * 0.668f, titlePaint, ink, isBright)
 
-        val digest = if (pass.keyHashHex.isNotBlank()) {
-            pass.keyHashHex.uppercase().take(12).chunked(4).joinToString(" ")
-        } else {
-            pass.virtualTokenId.ifBlank { embossedNumber }.trim().take(18)
-        }
-        if (digest.isNotBlank()) {
-            val numPaint = fitPaintToWidth(
-                makeFontPaint(mono, pass.fontStyle, w * 0.044f, ink).apply { textAlign = Paint.Align.CENTER },
-                digest,
-                safeCoinW,
-                minScale = 0.56f
-            )
-            drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, digest, cx, h * 0.754f, numPaint, ink, isBright)
-        }
+        val digest = (pass.keyHashHex.ifBlank { embossedNumber }).uppercase().take(12).chunked(4).joinToString(" ")
+        val numPaint = makeFontPaint(mono, pass.fontStyle, w * 0.048f, ink).apply { textAlign = Paint.Align.CENTER }
+        drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, digest, cx, h * 0.752f, numPaint, ink, isBright)
 
         val foot = pass.customFrontText.ifBlank { pass.keyAlgorithm.ifBlank { pass.language.verifiedWord } }.uppercase().take(12)
-        val footPaint = fitPaintToWidth(
-            makeFontPaint(mono, pass.fontStyle, w * 0.038f, badgeText).apply { textAlign = Paint.Align.CENTER },
-            foot,
-            w * 0.38f,
-            minScale = 0.60f
-        )
+        val footPaint = makeFontPaint(mono, pass.fontStyle, w * 0.040f, badgeText).apply { textAlign = Paint.Align.CENTER }
         val pill = RectF(cx - w * 0.22f, h * 0.794f, cx + w * 0.22f, h * 0.866f)
         albedoCanvas.drawRoundRect(pill, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = badgeBg })
         heightCanvas.drawRoundRect(pill, 16f, 16f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(174, 174, 174) })
@@ -1274,11 +1157,7 @@ object Card3DTextureGenerator {
             !pass.backBarcodeType.is2DSquare &&
             pass.backBarcodeValue.isNotBlank()
         val notesBottomLimit = if (hasBackLinear) h * 0.725f else h * 0.942f
-        val backCopyRaw = pass.backNotes.ifBlank { pass.notes }.trim()
-        val backCopy = backCopyRaw.split('\n')
-            .map { it.trim() }
-            .filter { ln -> ln.isNotEmpty() && !CardOcrEngine.isLikelyGibberishText(ln) }
-            .joinToString("\n")
+        val backCopy = pass.backNotes.ifBlank { pass.notes }.trim()
         if (backCopy.isNotBlank() && cursorY < notesBottomLimit) {
             val availH = (notesBottomLimit - cursorY).coerceAtLeast(h * 0.08f)
             val rawParagraphCount = backCopy.split('\n').count { it.isNotBlank() }
@@ -1356,31 +1235,18 @@ object Card3DTextureGenerator {
             makeFontPaint(mono, pass.fontStyle, minD * 0.044f, badgeText).apply { textAlign = Paint.Align.CENTER }
         )
 
-        // Full cryptographic hash digest (chunked by 4) OR clean wrapped real-world text (password/phrase/QR/item)
+        // Full multi-line cryptographic hash digest (up to 4 clean rows x 16 chars = full 64-char SHA-256!)
+        val hashFull = pass.keyHashHex.ifBlank { embossedNumber }.uppercase()
+        val lineChunk = if (pass.assetType == AssetType.TAG) 12 else 16
+        val maxHashLines = if (hasBackQr) 2 else 4
+        val lines = hashFull.chunked(lineChunk).take(maxHashLines)
         val hashStartY = pillBot + h * 0.088f
-        val hashStepY = h * 0.072f
-        val safeBackW = if (pass.assetType == AssetType.COIN) w * 0.62f else w * 0.78f
-        val maxLines = if (hasBackQr) 2 else 4
-        val backLines: List<String> = if (pass.keyHashHex.isNotBlank()) {
-            val lineChunk = if (pass.assetType == AssetType.TAG) 12 else 16
-            pass.keyHashHex.uppercase().chunked(lineChunk).take(maxLines).map { ln ->
-                if (ln.length >= 8) ln.chunked(4).joinToString(" ") else ln
-            }
-        } else {
-            val rawText = pass.backNotes.ifBlank { pass.notes.ifBlank { pass.virtualTokenId.ifBlank { embossedNumber } } }.trim()
-            val measureP = makeFontPaint(mono, pass.fontStyle, minD * 0.044f, ink)
-            wrapWordsToLines(rawText, measureP, safeBackW, maxLines = maxLines)
+        val hashStepY = h * 0.076f
+        val hashPaint = makeFontPaint(mono, pass.fontStyle, minD * 0.046f, ink).apply { textAlign = Paint.Align.CENTER }
+        lines.forEachIndexed { idx, ln ->
+            val formatted = if (ln.length >= 8) ln.chunked(4).joinToString(" ") else ln
+            drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, formatted, cx, hashStartY + idx * hashStepY, hashPaint, ink, isBright)
         }
-        backLines.forEachIndexed { idx, ln ->
-            val p = fitPaintToWidth(
-                makeFontPaint(mono, pass.fontStyle, minD * 0.044f, ink).apply { textAlign = Paint.Align.CENTER },
-                ln,
-                safeBackW,
-                minScale = 0.58f
-            )
-            drawRaised3DText(albedoCanvas, heightCanvas, maskCanvas, ln, cx, hashStartY + idx * hashStepY, p, ink, isBright)
-        }
-        val lines = backLines
 
         // Structured Key / Badge Metadata + Custom Back Engraving (cleanly avoids Back QR lower zone when present)
         if (!hasBackQr) {
@@ -1436,34 +1302,29 @@ object Card3DTextureGenerator {
         }
 
         val minSide = minOf(w, h)
-        // Form-factor-aware bevel-safe insets so rounded/chamfered/pill corners NEVER clip logos or symbols!
-        val (safeInsetX, safeInsetY) = when (pass.formFactorIndex) {
-            2, 4, 5, 6, 8, 9 -> Pair(w * 0.082f, h * 0.105f)
-            else -> Pair(w * 0.066f, h * 0.082f)
-        }
-        val drawSize = (minSide * pass.symbolScale.coerceIn(0.14f, 0.30f) * 1.24f).coerceIn(minSide * 0.16f, minSide * 0.29f)
+        val drawSize = (minSide * pass.symbolScale.coerceIn(0.14f, 0.36f) * 1.38f).coerceIn(minSide * 0.17f, minSide * 0.38f)
 
-        // Preserve exact corner placement while staying safely inside the 3D corner bevel!
-        var cx = w * pass.symbolPosX.coerceIn(0.10f, 0.90f)
-        var cy = h * pass.symbolPosY.coerceIn(0.12f, 0.88f)
+        // Preserve exact true corner placement (0.08..0.92 X, 0.09..0.89 Y — NEVER pull inward to center!)
+        var cx = w * pass.symbolPosX.coerceIn(0.08f, 0.92f)
+        var cy = h * pass.symbolPosY.coerceIn(0.09f, 0.89f)
 
         // Smart collision avoidance ONLY if directly overlapping an EMV chip or Front 2D/1D Code
         if (pass.hasChip && pass.formFactorIndex != 3 && cx < w * 0.30f && cy in (h * 0.30f)..(h * 0.58f)) {
-            cx = w * 0.17f
-            cy = h * 0.17f
+            cx = w * 0.16f
+            cy = h * 0.16f
         }
         val hasFront2D = pass.barcodeType.is2DSquare && pass.barcodeValue.isNotBlank()
         if (hasFront2D && pass.formFactorIndex != 3 && cx > w * 0.64f && cy in (h * 0.28f)..(h * 0.66f)) {
-            cy = h * 0.17f
-            cx = w * 0.17f
+            cy = h * 0.16f
+            cx = w * 0.16f
         }
 
         val half = drawSize * 0.5f
         val dst = RectF(
-            (cx - half).coerceIn(safeInsetX, (w - safeInsetX - drawSize).coerceAtLeast(safeInsetX)),
-            (cy - half).coerceIn(safeInsetY, (h - safeInsetY - drawSize).coerceAtLeast(safeInsetY)),
-            (cx + half).coerceIn(safeInsetX + drawSize, w - safeInsetX),
-            (cy + half).coerceIn(safeInsetY + drawSize, h - safeInsetY)
+            (cx - half).coerceIn(w * 0.042f, w - w * 0.042f - drawSize),
+            (cy - half).coerceIn(h * 0.048f, h - h * 0.048f - drawSize),
+            (cx + half).coerceIn(w * 0.042f + drawSize, w - w * 0.042f),
+            (cy + half).coerceIn(h * 0.048f + drawSize, h - h * 0.048f)
         )
 
         if (glyph != null && glyph.size > 0 && glyph.pixels.size >= glyph.size * glyph.size) {
@@ -1532,19 +1393,19 @@ object Card3DTextureGenerator {
 
         when (ribbonStyle) {
             "TOP_RIGHT_DUAL_SWOOSH" -> {
-                // Smooth tapered dual-color swoosh strictly right of issuer (x >= 0.59), below rounded corner arc (y >= 0.12), and above 2D code pad (y <= 0.29)!
+                // Sleek aerodynamic dual-color swoosh sweeping cleanly across upper-right corner (never blocks text/2D code!)
                 val blueSwoosh = Path().apply {
-                    moveTo(w * 0.59f, h * 0.215f)
-                    cubicTo(w * 0.73f, h * 0.205f, w * 0.87f, h * 0.155f, w, h * 0.120f)
-                    lineTo(w, h * 0.205f)
-                    cubicTo(w * 0.87f, h * 0.235f, w * 0.73f, h * 0.250f, w * 0.59f, h * 0.215f)
+                    moveTo(w * 0.54f, h * 0.25f)
+                    cubicTo(w * 0.72f, h * 0.23f, w * 0.88f, h * 0.14f, w, h * 0.04f)
+                    lineTo(w, h * 0.17f)
+                    cubicTo(w * 0.88f, h * 0.24f, w * 0.72f, h * 0.28f, w * 0.54f, h * 0.25f)
                     close()
                 }
                 val redSwoosh = Path().apply {
-                    moveTo(w * 0.65f, h * 0.260f)
-                    cubicTo(w * 0.78f, h * 0.250f, w * 0.90f, h * 0.215f, w, h * 0.205f)
-                    lineTo(w, h * 0.272f)
-                    cubicTo(w * 0.89f, h * 0.285f, w * 0.76f, h * 0.288f, w * 0.65f, h * 0.260f)
+                    moveTo(w * 0.62f, h * 0.285f)
+                    cubicTo(w * 0.78f, h * 0.27f, w * 0.90f, h * 0.20f, w, h * 0.145f)
+                    lineTo(w, h * 0.225f)
+                    cubicTo(w * 0.90f, h * 0.265f, w * 0.76f, h * 0.305f, w * 0.62f, h * 0.285f)
                     close()
                 }
                 albedo.drawPath(blueSwoosh, secPaint)
@@ -1552,19 +1413,19 @@ object Card3DTextureGenerator {
                 height.drawPath(blueSwoosh, seamH)
             }
             "TOP_HEADER_BAR" -> {
-                albedo.drawRect(0f, 0f, w, h * 0.056f, secPaint)
-                albedo.drawRect(0f, h * 0.056f, w, h * 0.072f, accPaint)
+                albedo.drawRect(0f, 0f, w, h * 0.052f, secPaint)
+                albedo.drawRect(0f, h * 0.052f, w, h * 0.068f, accPaint)
             }
             "BOTTOM_ACCENT_BAR" -> {
-                albedo.drawRect(0f, h * 0.935f, w, h, accPaint)
+                albedo.drawRect(0f, h * 0.955f, w, h, accPaint)
             }
             "LEFT_STRIPE" -> {
-                albedo.drawRect(0f, 0f, w * 0.032f, h, secPaint)
-                albedo.drawRect(w * 0.032f, 0f, w * 0.044f, h, accPaint)
+                albedo.drawRect(0f, 0f, w * 0.026f, h, secPaint)
+                albedo.drawRect(w * 0.026f, 0f, w * 0.036f, h, accPaint)
             }
             "DIAGONAL_CORNER" -> {
                 val p = Path().apply {
-                    moveTo(w * 0.76f, 0f); lineTo(w, 0f); lineTo(w, h * 0.24f); close()
+                    moveTo(w * 0.78f, 0f); lineTo(w, 0f); lineTo(w, h * 0.24f); close()
                 }
                 albedo.drawPath(p, accPaint)
             }
@@ -1573,8 +1434,7 @@ object Card3DTextureGenerator {
     }
 
     /**
-     * Renders crisp flat vector corner emblems for all 12 symbol archetypes in the 100K-Card DB,
-     * inset cleanly inside [dst] so strokes and rotated ovals NEVER clip!
+     * Renders crisp flat vector corner emblems for all 12 symbol archetypes in the 100K-Card DB.
      */
     private fun drawDbVectorSymbol(
         canvas: Canvas,
@@ -1586,20 +1446,12 @@ object Card3DTextureGenerator {
         ink: Int,
         displayTf: Typeface
     ) {
-        val sw = (dst.width() * 0.062f).coerceIn(3f, 7.5f)
-        val innerPad = sw + 5f
-        val safeDst = RectF(
-            dst.left + innerPad,
-            dst.top + innerPad,
-            dst.right - innerPad,
-            dst.bottom - innerPad
-        )
-        val cx = safeDst.centerX()
-        val cy = safeDst.centerY()
-        val rx = safeDst.width() * 0.44f
-        val ry = safeDst.height() * 0.32f
+        val cx = dst.centerX()
+        val cy = dst.centerY()
+        val rx = dst.width() * 0.46f
+        val ry = dst.height() * 0.34f
         val secStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = secondary; style = Paint.Style.STROKE; strokeWidth = sw
+            color = secondary; style = Paint.Style.STROKE; strokeWidth = (dst.width() * 0.065f).coerceIn(3f, 8f)
         }
         val accFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; style = Paint.Style.FILL }
         val secFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = secondary; style = Paint.Style.FILL }
@@ -1617,42 +1469,42 @@ object Card3DTextureGenerator {
                 val tp = fitPaintToWidth(
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         typeface = displayTf
-                        textSize = safeDst.height() * 0.34f
+                        textSize = dst.height() * 0.36f
                         color = accent
                         textAlign = Paint.Align.CENTER
                     },
                     shortMark,
-                    safeDst.width() * 0.72f,
+                    dst.width() * 0.76f,
                     minScale = 0.55f
                 )
                 canvas.drawText(shortMark, cx, cy + tp.textSize * 0.36f, tp)
             }
             "DUAL_CIRCLE" -> {
-                val r = minOf(safeDst.width(), safeDst.height()) * 0.30f
+                val r = minOf(dst.width(), dst.height()) * 0.30f
                 canvas.drawCircle(cx - r * 0.55f, cy, r, accFill)
                 canvas.drawCircle(cx + r * 0.55f, cy, r, Paint(secFill).apply { alpha = 215 })
             }
             "SHIELD_CREST" -> {
                 val p = Path().apply {
-                    moveTo(cx, safeDst.top + safeDst.height() * 0.04f)
-                    lineTo(safeDst.right - safeDst.width() * 0.12f, safeDst.top + safeDst.height() * 0.22f)
-                    lineTo(safeDst.right - safeDst.width() * 0.16f, cy + safeDst.height() * 0.18f)
-                    lineTo(cx, safeDst.bottom - safeDst.height() * 0.04f)
-                    lineTo(safeDst.left + safeDst.width() * 0.16f, cy + safeDst.height() * 0.18f)
-                    lineTo(safeDst.left + safeDst.width() * 0.12f, safeDst.top + safeDst.height() * 0.22f)
+                    moveTo(cx, dst.top + dst.height() * 0.08f)
+                    lineTo(dst.right - dst.width() * 0.14f, dst.top + dst.height() * 0.24f)
+                    lineTo(dst.right - dst.width() * 0.18f, cy + dst.height() * 0.16f)
+                    lineTo(cx, dst.bottom - dst.height() * 0.08f)
+                    lineTo(dst.left + dst.width() * 0.18f, cy + dst.height() * 0.16f)
+                    lineTo(dst.left + dst.width() * 0.14f, dst.top + dst.height() * 0.24f)
                     close()
                 }
                 canvas.drawPath(p, secFill)
                 canvas.drawPath(p, Paint(secStroke).apply { color = accent; strokeWidth = 4f })
             }
             "CROSS_MED" -> {
-                val arm = minOf(safeDst.width(), safeDst.height()) * 0.16f
-                val len = minOf(safeDst.width(), safeDst.height()) * 0.44f
+                val arm = minOf(dst.width(), dst.height()) * 0.16f
+                val len = minOf(dst.width(), dst.height()) * 0.40f
                 canvas.drawRoundRect(RectF(cx - arm, cy - len, cx + arm, cy + len), 6f, 6f, accFill)
                 canvas.drawRoundRect(RectF(cx - len, cy - arm, cx + len, cy + arm), 6f, 6f, accFill)
             }
             "HEX_TECH" -> {
-                val r = minOf(safeDst.width(), safeDst.height()) * 0.44f
+                val r = minOf(dst.width(), dst.height()) * 0.40f
                 val p = Path()
                 for (i in 0 until 6) {
                     val a = Math.toRadians(60.0 * i - 30.0)
@@ -1665,12 +1517,12 @@ object Card3DTextureGenerator {
                 canvas.drawCircle(cx, cy, r * 0.34f, accFill)
             }
             "SWOOSH_ARC", "WING_RIBBON" -> {
-                val arc = RectF(safeDst.left, safeDst.top + safeDst.height() * 0.14f, safeDst.right, safeDst.bottom - safeDst.height() * 0.10f)
+                val arc = RectF(dst.left + 8f, dst.top + dst.height() * 0.18f, dst.right - 8f, dst.bottom - dst.height() * 0.14f)
                 canvas.drawArc(arc, 195f, 155f, false, secStroke)
                 canvas.drawArc(arc, 205f, 130f, false, Paint(secStroke).apply { color = accent; strokeWidth = secStroke.strokeWidth * 0.65f })
             }
             "STAR_BURST", "CROWN_BADGE" -> {
-                val rOut = minOf(safeDst.width(), safeDst.height()) * 0.45f
+                val rOut = minOf(dst.width(), dst.height()) * 0.40f
                 val rIn = rOut * 0.44f
                 val p = Path()
                 for (i in 0 until 10) {
@@ -1686,18 +1538,18 @@ object Card3DTextureGenerator {
             else -> {
                 val shortMark = brandLabel.uppercase().take(4).ifBlank { "ID" }
                 canvas.drawRoundRect(
-                    RectF(safeDst.left, cy - ry * 0.90f, safeDst.right, cy + ry * 0.90f),
+                    RectF(dst.left + 4f, cy - ry * 0.85f, dst.right - 4f, cy + ry * 0.85f),
                     12f, 12f, secFill
                 )
                 val tp = fitPaintToWidth(
                     Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         typeface = displayTf
-                        textSize = safeDst.height() * 0.34f
+                        textSize = dst.height() * 0.32f
                         color = inkForBg(secondary)
                         textAlign = Paint.Align.CENTER
                     },
                     shortMark,
-                    safeDst.width() * 0.78f,
+                    dst.width() * 0.78f,
                     minScale = 0.55f
                 )
                 canvas.drawText(shortMark, cx, cy + tp.textSize * 0.35f, tp)
