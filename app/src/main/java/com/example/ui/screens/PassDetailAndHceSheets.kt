@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -12,25 +15,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contactless
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Share
@@ -60,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Flip
 import com.example.data.model.BarcodeType
 import com.example.data.model.PassCategory
 import com.example.data.model.ShortcutTarget
@@ -69,8 +74,9 @@ import com.example.security.VaultCryptoEngine
 import com.example.ui.components.BarcodeMatrixView
 import com.example.ui.components.ChamferedHudPanel
 import com.example.ui.components.CyberGridBackdrop
-import com.example.ui.components.HoloPassCard
+import com.example.ui.components.Interactive3DCardStage
 import com.example.ui.components.NfcPulseField
+import com.example.ui.components.rememberCard3DRotationController
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 
@@ -88,6 +94,7 @@ fun PassDetailOverlay(
     pass: WalletPass,
     isArmed: Boolean,
     onClose: () -> Unit,
+    onOpenCardEditor: () -> Unit,
     onArmNfc: () -> Unit,
     onTogglePin: () -> Unit,
     onLaunchSystemWallet: (ShortcutTarget) -> Unit,
@@ -99,6 +106,10 @@ fun PassDetailOverlay(
     val context = LocalContext.current
     var boostBrightness by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val rotationController = rememberCard3DRotationController(pass.id)
+    val hasFrontBarcode = pass.barcodeType != BarcodeType.NONE && pass.barcodeValue.isNotBlank()
+    val hasBackBarcode = pass.backBarcodeType != BarcodeType.NONE && pass.backBarcodeValue.isNotBlank()
+    val showingBack = rotationController.isShowingBack
 
     // Manage full-brightness barcode scanning mode safely
     DisposableEffect(boostBrightness) {
@@ -125,8 +136,7 @@ fun PassDetailOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .displayCutoutPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -186,8 +196,67 @@ fun PassDetailOverlay(
                 }
             }
 
-            // Full Holographic Pass Card
-            HoloPassCard(pass = pass, isArmed = isArmed)
+            // Independently Rotatable 3D Double-Sided Card (Always presents front, drag ANY direction)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Interactive3DCardStage(
+                    pass = pass,
+                    isArmed = isArmed,
+                    controller = rotationController
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (showingBack) "BACK · TAP TO FOCUS" else "FRONT · TAP TO FOCUS",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenCardEditor,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_edit_design_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit Card Design",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "EDIT DESIGN",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { rotationController.animateFlipFrontBack() },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_flip_card_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Flip,
+                                contentDescription = "Flip Card Front or Back",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (showingBack) "FRONT" else "FLIP",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
 
             // Primary Action CTA Row
             Row(
@@ -206,7 +275,7 @@ fun PassDetailOverlay(
                             .height(50.dp)
                             .testTag("detail_open_wallet_button")
                     ) {
-                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("OPEN ${target.displayName.uppercase()}", style = MaterialTheme.typography.labelLarge)
                     }
@@ -234,7 +303,7 @@ fun PassDetailOverlay(
                     }
                 }
 
-                if (pass.barcodeType != BarcodeType.NONE && pass.barcodeValue.isNotBlank()) {
+                if (hasFrontBarcode || hasBackBarcode) {
                     OutlinedButton(
                         onClick = { boostBrightness = !boostBrightness },
                         shape = RoundedCornerShape(10.dp),
@@ -263,41 +332,121 @@ fun PassDetailOverlay(
                 }
             }
 
-            // Scannable Barcode Bay
-            if (pass.barcodeType != BarcodeType.NONE && pass.barcodeValue.isNotBlank()) {
+            // Scannable Optical Barcode Bay (Front &/or Back)
+            if (hasFrontBarcode || hasBackBarcode) {
                 ChamferedHudPanel(
                     modifier = Modifier.fillMaxWidth(),
                     borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = "OPTICAL SCANNER BAY",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.secondary
                         )
-                        BarcodeMatrixView(
-                            content = pass.barcodeValue,
-                            type = pass.barcodeType
-                        )
+                        if (hasFrontBarcode) {
+                            if (hasBackBarcode) {
+                                Text(
+                                    text = "FRONT CODE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BarcodeMatrixView(
+                                content = pass.barcodeValue,
+                                type = pass.barcodeType
+                            )
+                        }
+                        if (hasBackBarcode) {
+                            if (hasFrontBarcode) {
+                                Text(
+                                    text = "BACK CODE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            BarcodeMatrixView(
+                                content = pass.backBarcodeValue,
+                                type = pass.backBarcodeType
+                            )
+                        }
                     }
                 }
             }
 
             // Structured Metadata Fields
-            if (pass.fields.isNotEmpty() || pass.isNfcEnabled) {
+            if (pass.fields.isNotEmpty() || pass.isNfcEnabled || pass.keyHashHex.isNotBlank()) {
                 ChamferedHudPanel(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "CREDENTIAL TELEMETRY",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        val copyValue = remember(pass) {
+                            pass.keyHashHex.ifBlank {
+                                pass.barcodeValue.ifBlank {
+                                    pass.notes.ifBlank { pass.virtualTokenId }
+                                }
+                            }.trim()
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CREDENTIAL TELEMETRY",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (copyValue.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText(pass.title, copyValue))
+                                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("detail_copy_value_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy saved value",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("COPY", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        if (pass.keyHashHex.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "KEY ALGORITHM",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${pass.assetType.displayName.uppercase()} · ${pass.keyAlgorithm}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = pass.keyHashHex,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                         pass.fields.forEach { (label, value) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -354,21 +503,34 @@ fun PassDetailOverlay(
                 }
             }
 
-            if (pass.notes.isNotBlank()) {
+            if (pass.notes.isNotBlank() || pass.backNotes.isNotBlank()) {
                 ChamferedHudPanel(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "ENCRYPTED NOTES",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = pass.notes,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        if (pass.notes.isNotBlank()) {
+                            Text(
+                                text = "FRONT DETAILS / NOTES",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = pass.notes,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (pass.backNotes.isNotBlank()) {
+                            Text(
+                                text = "BACK OF CARD INFO",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = pass.backNotes,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
                 }
             }
@@ -390,7 +552,7 @@ fun PassDetailOverlay(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "PURGE CREDENTIAL FROM VAULT",
+                    text = "REMOVE CARD FROM WALLET",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -402,7 +564,7 @@ fun PassDetailOverlay(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete \"${pass.title}\"?") },
-            text = { Text("This credential and its encrypted HCE keys will be permanently removed from your local vault.") },
+            text = { Text("This card will be permanently removed from your local wallet.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -455,8 +617,7 @@ fun ActiveHceBroadcastOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .displayCutoutPadding()
     ) {
         CyberGridBackdrop()
 
@@ -514,7 +675,10 @@ fun ActiveHceBroadcastOverlay(
                 textAlign = TextAlign.Center
             )
 
-            HoloPassCard(pass = pass, isArmed = true)
+            Interactive3DCardStage(
+                pass = pass,
+                isArmed = true
+            )
 
             ChamferedHudPanel(
                 modifier = Modifier.fillMaxWidth(),

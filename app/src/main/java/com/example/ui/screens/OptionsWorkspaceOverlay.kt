@@ -2,40 +2,49 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Contactless
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Nfc
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -59,7 +69,6 @@ import com.example.data.model.WalletPass
 import com.example.nfc.ScannedNfcResult
 import com.example.nfc.SystemWalletStatus
 import com.example.security.VaultMetadata
-import com.example.ui.components.ChamferedHudPanel
 import com.example.ui.components.CyberGridBackdrop
 import com.example.ui.theme.LightInk
 import com.example.ui.theme.MarathonCobalt
@@ -73,10 +82,10 @@ enum class WorkspaceSection(
     val icon: ImageVector,
     val tag: String
 ) {
-    MENU("Menu", Icons.Filled.GridView, "workspace_menu"),
+    MENU("Options", Icons.Filled.GridView, "workspace_menu"),
     NFC_LAB("NFC Lab", Icons.Filled.Nfc, "workspace_nfc_lab"),
-    LEDGER("Ledger", Icons.Filled.History, "workspace_ledger"),
-    SECURITY("Security", Icons.Filled.Security, "workspace_security")
+    LEDGER("Activity Ledger", Icons.Filled.History, "workspace_ledger"),
+    SECURITY("Security & Vault", Icons.Filled.Security, "workspace_security")
 }
 
 @Composable
@@ -93,8 +102,10 @@ fun OptionsWorkspaceOverlay(
     systemStatus: SystemWalletStatus,
     onClose: () -> Unit,
     onOpenPassDetail: (WalletPass) -> Unit,
+    onOpenCardEditor: (WalletPass) -> Unit,
     onArmNfc: (WalletPass) -> Unit,
     onOpenAddHub: () -> Unit,
+    onOpenKeyGen: () -> Unit,
     onLaunchSystemWallet: (ShortcutTarget, String) -> Unit,
     onRunLoopback: (WalletPass) -> Unit,
     onImportTag: (ScannedNfcResult) -> Unit,
@@ -123,113 +134,103 @@ fun OptionsWorkspaceOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .displayCutoutPadding()
                 .navigationBarsPadding()
         ) {
-            // Overlay Top Workspace Header
+            // Clean, focused Top Header — swaps seamlessly between Hub and Sub-Screen (no redundant tab bar)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     IconButton(
-                        onClick = onClose,
+                        onClick = {
+                            if (selectedSection != WorkspaceSection.MENU) {
+                                onSelectSection(WorkspaceSection.MENU)
+                            } else {
+                                onClose()
+                            }
+                        },
                         modifier = Modifier.testTag("close_options_workspace_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to Card Deck",
+                            contentDescription = if (selectedSection != WorkspaceSection.MENU) "Back to Options" else "Back to Wallet",
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
+
                     Text(
-                        text = "kryptID",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
+                        text = selectedSection.label.uppercase(),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Surface(
-                        color = MarathonVolt,
-                        shape = RoundedCornerShape(7.dp),
-                        border = BorderStroke(1.8.dp, LightInk)
-                    ) {
-                        Text(
-                            text = "${"%02d".format(allPasses.size)} CARDS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = LightInk,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-                }
 
-                IconButton(
-                    onClick = onLockNow,
-                    modifier = Modifier.testTag("workspace_lock_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Lock,
-                        contentDescription = "Lock Vault Now",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-            }
-
-            // Marathon Pill Workspace Switcher (Menu · NFC Lab · Ledger · Security)
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(WorkspaceSection.entries) { section ->
-                    val isSelected = selectedSection == section
-                    Surface(
-                        onClick = { onSelectSection(section) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = 2.dp,
-                            color = if (isSelected) LightInk else MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag(section.tag)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    if (selectedSection == WorkspaceSection.MENU) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Icon(
-                                imageVector = section.icon,
-                                contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
                             Text(
-                                text = section.label.uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                text = "${allPasses.size} SAVED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
+
+                // Compact Lock Pill in top-right (eliminates redundant bottom lock button)
+                Surface(
+                    onClick = onLockNow,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("workspace_lock_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Lock Vault",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "LOCK",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Active Workspace Content
-            Box(
+            // Smooth transitions between the calm Hub and dedicated tool sub-screens
+            AnimatedContent(
+                targetState = selectedSection,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "options_section_transition",
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) {
-                when (selectedSection) {
+            ) { section ->
+                when (section) {
                     WorkspaceSection.MENU -> OptionsMenuHub(
                         activePass = activePass,
                         armedPass = armedPass,
@@ -240,6 +241,10 @@ fun OptionsWorkspaceOverlay(
                             onClose()
                             onOpenPassDetail(pass)
                         },
+                        onOpenCardEditor = { pass ->
+                            onClose()
+                            onOpenCardEditor(pass)
+                        },
                         onArmNfc = { pass ->
                             onClose()
                             onArmNfc(pass)
@@ -248,9 +253,12 @@ fun OptionsWorkspaceOverlay(
                             onClose()
                             onOpenAddHub()
                         },
+                        onOpenKeyGen = {
+                            onClose()
+                            onOpenKeyGen()
+                        },
                         onLaunchSystemWallet = onLaunchSystemWallet,
-                        onJumpToSection = onSelectSection,
-                        onLockNow = onLockNow
+                        onJumpToSection = onSelectSection
                     )
 
                     WorkspaceSection.NFC_LAB -> NfcLabScreen(
@@ -294,101 +302,149 @@ private fun OptionsMenuHub(
     passCount: Int,
     logCount: Int,
     onOpenPassDetail: (WalletPass) -> Unit,
+    onOpenCardEditor: (WalletPass) -> Unit,
     onArmNfc: (WalletPass) -> Unit,
     onOpenAddHub: () -> Unit,
+    onOpenKeyGen: () -> Unit,
     onLaunchSystemWallet: (ShortcutTarget, String) -> Unit,
-    onJumpToSection: (WorkspaceSection) -> Unit,
-    onLockNow: () -> Unit
+    onJumpToSection: (WorkspaceSection) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // 1. Active Card Quick Controls
+        // 1. Current Asset Focus Card (clean, uncluttered, contextual)
         if (activePass != null) {
-            item(key = "active_card_panel") {
-                ChamferedHudPanel(
-                    borderColor = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            item(key = "active_item") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionCaption("CURRENT ITEM")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "SELECTED CHIP",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = activePass.title.uppercase(),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = activePass.subtitle.ifBlank { activePass.category.displayName },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = { onOpenPassDetail(activePass) },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(2.dp, LightInk),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MarathonVolt,
-                                    contentColor = LightInk
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("menu_open_pass_detail")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Filled.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("INSPECT PASS", style = MaterialTheme.typography.labelLarge)
+                                // Subtle asset color indicator
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(activePass.primaryHex))
+                                        .border(2.dp, Color(activePass.accentHex), CircleShape)
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = activePass.title.ifBlank { activePass.issuer }.uppercase(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = activePass.subtitle.ifBlank { activePass.issuer.ifBlank { activePass.category.displayName } },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = activePass.assetType.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = { onOpenPassDetail(activePass) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("menu_open_pass_detail")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CreditCard,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(7.dp))
+                                    Text("INSPECT", style = MaterialTheme.typography.labelMedium)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onOpenCardEditor(activePass) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("menu_open_card_editor")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(7.dp))
+                                    Text("CUSTOMIZE", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
 
                             if (activePass.isNfcEnabled) {
                                 val isArmed = armedPass?.id == activePass.id
-                                Button(
+                                OutlinedButton(
                                     onClick = { onArmNfc(activePass) },
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(2.dp, LightInk),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MarathonCyan,
-                                        contentColor = LightInk
-                                    ),
+                                    border = BorderStroke(1.2.dp, MarathonCyan),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
+                                        .fillMaxWidth()
+                                        .height(48.dp)
                                         .testTag("menu_arm_nfc")
                                 ) {
-                                    Icon(Icons.Filled.Contactless, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.Contactless,
+                                        contentDescription = null,
+                                        tint = MarathonCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isArmed) "ARMED" else "TAP NFC",
-                                        style = MaterialTheme.typography.labelLarge
+                                        text = if (isArmed) "NFC ARMED" else "TAP NFC",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MarathonCyan
                                     )
                                 }
                             } else if (activePass.category == PassCategory.WALLET_SHORTCUT) {
-                                Button(
+                                OutlinedButton(
                                     onClick = {
                                         val target = if (activePass.shortcutTarget == ShortcutTarget.NONE) {
                                             ShortcutTarget.GOOGLE_WALLET
@@ -396,19 +452,19 @@ private fun OptionsMenuHub(
                                         onLaunchSystemWallet(target, activePass.title)
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(2.dp, LightInk),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MarathonCobalt,
-                                        contentColor = Color.White
-                                    ),
+                                    border = BorderStroke(1.2.dp, MarathonCobalt),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
+                                        .fillMaxWidth()
+                                        .height(48.dp)
                                         .testTag("menu_launch_bridge")
                                 ) {
-                                    Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("PAY BRIDGE", style = MaterialTheme.typography.labelLarge)
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("OPEN PAY BRIDGE", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -417,162 +473,184 @@ private fun OptionsMenuHub(
             }
         }
 
-        // 2. Primary Creation & Wallet Bridge Actions (moved from old Top Bar)
-        item(key = "quick_actions") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                WorkspaceActionTile(
-                    title = "ADD CARD",
-                    subtitle = "Scan · .pkpass · Skin",
-                    icon = Icons.Filled.Add,
-                    accentBg = MarathonVolt,
-                    accentInk = LightInk,
-                    testTag = "add_pass_fab",
-                    onClick = onOpenAddHub,
-                    modifier = Modifier.weight(1f)
-                )
-                WorkspaceActionTile(
-                    title = "PAY BRIDGE",
-                    subtitle = when {
-                        systemStatus.hasGoogleWallet -> "Google Wallet"
-                        systemStatus.hasSamsungWallet -> "Samsung Wallet"
-                        else -> "System NFC Pay"
-                    },
-                    icon = Icons.Filled.Wallet,
-                    accentBg = MarathonCobalt,
-                    accentInk = Color.White,
-                    testTag = "bridge_primary_wallet_button",
-                    onClick = {
-                        val target = when {
-                            systemStatus.hasGoogleWallet -> ShortcutTarget.GOOGLE_WALLET
-                            systemStatus.hasSamsungWallet -> ShortcutTarget.SAMSUNG_WALLET
-                            else -> ShortcutTarget.GOOGLE_WALLET
-                        }
-                        onLaunchSystemWallet(target, "System Pay Bridge")
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // 3. Workspace Modules (moved from old Bottom Navigation Bar)
-        item(key = "workspace_modules_header") {
-            Text(
-                text = "WORKSPACE MODULES",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        item(key = "workspace_modules") {
+        // 2. Create New Assets (2 balanced, sleek action cards)
+        item(key = "create_new") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                WorkspaceModuleRow(
-                    title = "NFC LAB & READER",
-                    subtitle = if (systemStatus.isNfcEnabled) "Hardware NFC Reader · APDU Loopback Tester" else "Local APDU Loopback & NFC Diagnostics",
-                    icon = Icons.Filled.Nfc,
-                    badgeColor = MarathonCyan,
-                    badgeInk = LightInk,
-                    testTag = "menu_open_nfc_lab",
-                    onClick = { onJumpToSection(WorkspaceSection.NFC_LAB) }
-                )
-                WorkspaceModuleRow(
-                    title = "ACTIVITY LEDGER",
-                    subtitle = "$logCount encrypted tap, scan & handoff records",
-                    icon = Icons.Filled.History,
-                    badgeColor = MarathonVermilion,
-                    badgeInk = Color.White,
-                    testTag = "menu_open_ledger",
-                    onClick = { onJumpToSection(WorkspaceSection.LEDGER) }
-                )
-                WorkspaceModuleRow(
-                    title = "SECURITY & VAULT",
-                    subtitle = "$passCount encrypted passes · Themes · Biometrics · Backup",
-                    icon = Icons.Filled.Security,
-                    badgeColor = MarathonVolt,
-                    badgeInk = LightInk,
-                    testTag = "menu_open_security",
-                    onClick = { onJumpToSection(WorkspaceSection.SECURITY) }
-                )
+                SectionCaption("CREATE")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CreateOptionCard(
+                        title = "ADD CARD",
+                        subtitle = "Scan or build",
+                        icon = Icons.Filled.Add,
+                        containerColor = MarathonVolt,
+                        contentColor = LightInk,
+                        borderColor = LightInk,
+                        iconBg = LightInk.copy(alpha = 0.14f),
+                        testTag = "add_pass_fab",
+                        onClick = onOpenAddHub,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CreateOptionCard(
+                        title = "KEY & TOKEN",
+                        subtitle = "QR, PIN, phrase, key",
+                        icon = Icons.Filled.Key,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        iconBg = MarathonCyan.copy(alpha = 0.16f),
+                        iconTint = MarathonCyan,
+                        testTag = "menu_open_key_gen",
+                        onClick = onOpenKeyGen,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
-        // 4. Immediate Vault Lock Action
-        item(key = "lock_action") {
-            OutlinedButton(
-                onClick = onLockNow,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("lock_vault_icon_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "LOCK ENCRYPTED VAULT",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+        // 3. Tools & Vault — One Clean Unified Grouped Surface (no scattered neon boxes)
+        item(key = "vault_tools") {
+            val walletSubtitle = when {
+                systemStatus.hasGoogleWallet -> "Open Google Wallet"
+                systemStatus.hasSamsungWallet -> "Open Samsung Wallet"
+                else -> "System NFC Pay Bridge"
             }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionCaption("VAULT & TOOLS")
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GroupedMenuRow(
+                            title = "Pay Bridge",
+                            subtitle = walletSubtitle,
+                            icon = Icons.Filled.Wallet,
+                            iconAccent = MarathonCobalt,
+                            testTag = "bridge_primary_wallet_button",
+                            onClick = {
+                                val target = when {
+                                    systemStatus.hasGoogleWallet -> ShortcutTarget.GOOGLE_WALLET
+                                    systemStatus.hasSamsungWallet -> ShortcutTarget.SAMSUNG_WALLET
+                                    else -> ShortcutTarget.GOOGLE_WALLET
+                                }
+                                onLaunchSystemWallet(target, "System Pay Bridge")
+                            }
+                        )
+                        MenuHairlineDivider()
+                        GroupedMenuRow(
+                            title = "NFC Lab",
+                            subtitle = if (systemStatus.isNfcEnabled) "Hardware reader & loopback" else "Local APDU diagnostics",
+                            icon = Icons.Filled.Nfc,
+                            iconAccent = MarathonCyan,
+                            testTag = "menu_open_nfc_lab",
+                            onClick = { onJumpToSection(WorkspaceSection.NFC_LAB) }
+                        )
+                        MenuHairlineDivider()
+                        GroupedMenuRow(
+                            title = "Activity Ledger",
+                            subtitle = "$logCount saved event${if (logCount == 1) "" else "s"}",
+                            icon = Icons.Filled.History,
+                            iconAccent = MarathonVermilion,
+                            testTag = "menu_open_ledger",
+                            onClick = { onJumpToSection(WorkspaceSection.LEDGER) }
+                        )
+                        MenuHairlineDivider()
+                        GroupedMenuRow(
+                            title = "Security & Vault",
+                            subtitle = "$passCount items · Theme, biometrics & backup",
+                            icon = Icons.Filled.Security,
+                            iconAccent = MarathonVolt,
+                            testTag = "menu_open_security",
+                            onClick = { onJumpToSection(WorkspaceSection.SECURITY) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "bottom_spacer") {
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun WorkspaceActionTile(
+private fun SectionCaption(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+@Composable
+private fun MenuHairlineDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+        thickness = 0.8.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    )
+}
+
+@Composable
+private fun CreateOptionCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    accentBg: Color,
-    accentInk: Color,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    iconBg: Color,
+    iconTint: Color = contentColor,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = accentBg,
-        border = BorderStroke(2.2.dp, LightInk),
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = BorderStroke(1.2.dp, borderColor),
+        tonalElevation = 2.dp,
         modifier = modifier.testTag(testTag)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .background(accentInk.copy(alpha = 0.14f), RoundedCornerShape(9.dp)),
+                    .size(40.dp)
+                    .background(iconBg, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
-                    tint = accentInk,
+                    tint = iconTint,
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = accentInk,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleSmall,
+                    color = contentColor,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = accentInk.copy(alpha = 0.84f),
+                    color = contentColor.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -582,58 +660,61 @@ private fun WorkspaceActionTile(
 }
 
 @Composable
-private fun WorkspaceModuleRow(
+private fun GroupedMenuRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
-    badgeColor: Color,
-    badgeInk: Color,
+    iconAccent: Color,
     testTag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(testTag)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(iconAccent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
         ) {
-            Surface(
-                color = badgeColor,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.8.dp, LightInk),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = badgeInk,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconAccent,
+                modifier = Modifier.size(20.dp)
+            )
         }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }

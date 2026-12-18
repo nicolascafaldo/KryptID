@@ -15,9 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Contactless
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -171,13 +171,13 @@ fun WalletDeckScreen(
                 }
             }
 
-            // Minimal Bottom Action Control: OPTIONS (plus 1-tap NFC/Wallet action when applicable)
+            // Minimal Bottom Action Control: INSPECT + OPTIONS (plus 1-tap NFC/Wallet action when applicable)
             if (currentFront != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(top = 6.dp, bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val isBridge = currentFront.category == PassCategory.WALLET_SHORTCUT
                     val isNfc = currentFront.isNfcEnabled
@@ -202,19 +202,35 @@ fun WalletDeckScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.1f)
                                 .height(52.dp)
                                 .testTag("active_card_primary_action")
                         ) {
                             Icon(
-                                imageVector = if (isBridge) Icons.Filled.OpenInNew else Icons.Filled.Contactless,
+                                imageVector = if (isBridge) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.Contactless,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isBridge) "OPEN WALLET" else if (isFrontArmed) "NFC ARMED" else "TAP NFC",
+                                text = if (isBridge) "WALLET" else if (isFrontArmed) "ARMED" else "NFC",
                                 style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onPassClick(currentFront) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .height(52.dp)
+                                .testTag("inspect_active_card_button")
+                        ) {
+                            Text(
+                                text = "DETAILS",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         }
 
@@ -228,18 +244,35 @@ fun WalletDeckScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Tune,
+                                contentDescription = "Options",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onPassClick(currentFront) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .testTag("inspect_active_card_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCode2,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "OPTIONS",
+                                text = "DETAILS",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                         }
-                    } else {
+
                         Button(
                             onClick = onOpenOptions,
                             shape = RoundedCornerShape(12.dp),
@@ -249,7 +282,7 @@ fun WalletDeckScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .weight(1f)
                                 .height(52.dp)
                                 .testTag("open_options_button")
                         ) {
@@ -258,7 +291,7 @@ fun WalletDeckScreen(
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "OPTIONS",
                                 style = MaterialTheme.typography.labelLarge

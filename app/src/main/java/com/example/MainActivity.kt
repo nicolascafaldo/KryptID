@@ -1,12 +1,14 @@
 package com.example
 
 import android.content.Context
+import android.content.res.Configuration
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -14,9 +16,9 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -28,10 +30,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +47,8 @@ import com.example.nfc.WalletBridgeHelper
 import com.example.ui.components.CyberGridBackdrop
 import com.example.ui.screens.ActiveHceBroadcastOverlay
 import com.example.ui.screens.AddPassAndScannerOverlay
+import com.example.ui.screens.CardEditorEngineOverlay
+import com.example.ui.screens.KeyGenEngineOverlay
 import com.example.ui.screens.OptionsWorkspaceOverlay
 import com.example.ui.screens.PassDetailOverlay
 import com.example.ui.screens.VaultGateScreen
@@ -59,6 +67,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureFullScreenCutout()
+        enterImmersiveFullScreen()
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
 
         setContent {
@@ -158,8 +168,50 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        enterImmersiveFullScreen()
         viewModel.onAppResumed()
         syncNfcReaderMode()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enterImmersiveFullScreen()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enterImmersiveFullScreen()
+    }
+
+    private fun configureFullScreenCutout() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
+    private fun enterImmersiveFullScreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        window.decorView.post {
+            val postController = WindowCompat.getInsetsController(window, window.decorView)
+            postController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            postController.hide(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onPause() {
@@ -303,12 +355,15 @@ private fun UnlockedKryptApp(
     val systemStatus by viewModel.systemWalletStatus.collectAsStateWithLifecycle()
 
     var focusedPass by remember { mutableStateOf<WalletPass?>(null) }
-    var showOptionsWorkspace by remember { mutableStateOf(false) }
-    var workspaceSection by remember { mutableStateOf(WorkspaceSection.MENU) }
-    var activeDetailPassId by remember { mutableStateOf<String?>(null) }
-    var showAddHub by remember { mutableStateOf(false) }
+    var showOptionsWorkspace by rememberSaveable { mutableStateOf(false) }
+    var workspaceSection by rememberSaveable { mutableStateOf(WorkspaceSection.MENU) }
+    var activeDetailPassId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingPassId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAddHub by rememberSaveable { mutableStateOf(false) }
+    var showKeyGenEngine by rememberSaveable { mutableStateOf(false) }
 
     val detailPass: WalletPass? = allPasses.firstOrNull { it.id == activeDetailPassId }
+    val editingPass: WalletPass? = allPasses.firstOrNull { it.id == editingPassId }
 
     // Activate hardware NFC Reader Mode strictly while on NFC Lab inside Options Workspace (and not arming HCE)
     DisposableEffect(showOptionsWorkspace, workspaceSection, armedPass) {
@@ -325,7 +380,7 @@ private fun UnlockedKryptApp(
         // Pure Chrome-Free Wallet Deck (No Top Bar, No Bottom Bar)
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets.displayCutout,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
             WalletDeckScreen(
@@ -361,8 +416,10 @@ private fun UnlockedKryptApp(
                 systemStatus = systemStatus,
                 onClose = { showOptionsWorkspace = false },
                 onOpenPassDetail = { pass -> activeDetailPassId = pass.id },
+                onOpenCardEditor = { pass -> editingPassId = pass.id },
                 onArmNfc = viewModel::armNfcPass,
                 onOpenAddHub = { showAddHub = true },
+                onOpenKeyGen = { showKeyGenEngine = true },
                 onLaunchSystemWallet = onLaunchSystemWallet,
                 onRunLoopback = viewModel::runLocalLoopbackTest,
                 onImportTag = viewModel::importScannedTagToVault,
@@ -391,6 +448,7 @@ private fun UnlockedKryptApp(
                 pass = detailPass,
                 isArmed = armedPass?.id == detailPass.id,
                 onClose = { activeDetailPassId = null },
+                onOpenCardEditor = { editingPassId = detailPass.id },
                 onArmNfc = { viewModel.armNfcPass(detailPass) },
                 onTogglePin = { viewModel.togglePin(detailPass) },
                 onLaunchSystemWallet = { target -> onLaunchSystemWallet(target, detailPass.title) },
@@ -402,14 +460,36 @@ private fun UnlockedKryptApp(
             )
         }
 
-        // Add / Card Cloner / CameraX Scanner / .pkpass Import Hub
+        // Card Editor Engine Overlay (100 Styles, 10 Form Factors, Language, Symbols, Text & Freehand Drawing; Base Info Locked)
+        if (editingPass != null) {
+            CardEditorEngineOverlay(
+                pass = editingPass,
+                onDismiss = { editingPassId = null },
+                onSaveCustomized = { updated ->
+                    viewModel.savePass(updated)
+                    editingPassId = null
+                }
+            )
+        }
+
+        // Key Gen Engine Overlay (Custom Keys & Hashes -> 3D Chips, Tags & Coins, 100 Styles + 10 Form Factors per Type)
+        if (showKeyGenEngine) {
+            KeyGenEngineOverlay(
+                onDismiss = { showKeyGenEngine = false },
+                onSaveKeyAsset = { keyPass ->
+                    viewModel.savePass(keyPass)
+                    showKeyGenEngine = false
+                }
+            )
+        }
+
+        // Guided Add Card Flow: Auto-Camera (Front + Back) -> 3D Preview -> Review & Edit -> Save/Cancel
         if (showAddHub) {
             AddPassAndScannerOverlay(
                 onClose = { showAddHub = false },
                 onSavePass = viewModel::savePass,
-                onDecodeBarcodeFromPhoto = viewModel::decodeBarcodeFromPhotoUri,
-                onCloneCardFromPhoto = viewModel::cloneCardFromPhotoUri,
-                onCloneCardFromBitmap = viewModel::cloneCardFromBitmap,
+                onCloneCardFromFrontAndBack = viewModel::cloneCardFromFrontAndBack,
+                onCloneCardFromFrontAndBackUris = viewModel::cloneCardFromFrontAndBackUris,
                 onImportPassFile = viewModel::importPassFile
             )
         }

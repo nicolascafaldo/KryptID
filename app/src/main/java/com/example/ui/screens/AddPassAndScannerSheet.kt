@@ -1,53 +1,50 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.net.Uri
-import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,12 +56,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,175 +70,118 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.model.AssetDesignCatalog
+import com.example.data.model.AssetType
 import com.example.data.model.BarcodeType
+import com.example.data.model.CardColorLayout
+import com.example.data.model.CardFontStyle
 import com.example.data.model.HoloSkinStyle
 import com.example.data.model.PassCategory
+import com.example.data.model.PatternMotif
 import com.example.data.model.ShortcutTarget
 import com.example.data.model.WalletPass
-import com.example.nfc.KryptHceProtocol
-import com.example.security.VaultCryptoEngine
-import com.example.ui.components.ChamferedHudPanel
 import com.example.ui.components.CyberGridBackdrop
-import com.example.ui.components.HoloPassCard
+import com.example.ui.components.Interactive3DCardStage
+import com.example.ui.components.rememberCard3DRotationController
 import com.example.ui.theme.LightInk
-import com.example.util.BarcodeEngine
+import com.example.ui.theme.MarathonVolt
 import com.example.util.ClonedCardData
-import com.example.util.DecodedBarcode
-import java.util.concurrent.Executors
 
-private data class SkinPresetColor(
-    val label: String,
-    val primary: Long,
-    val secondary: Long,
-    val accent: Long
-)
+private enum class AddCardStep {
+    CAPTURE_FRONT,
+    CAPTURE_BACK,
+    ANALYZING,
+    PREVIEW_3D,
+    REVIEW_EDIT
+}
 
-private val SKIN_PRESETS = listOf(
-    SkinPresetColor("Acid Volt", 0xFFC8FF00, 0xFFB0EE00, 0xFF0B0D12),
-    SkinPresetColor("Signal Red", 0xFFFF3B00, 0xFFFF5E1A, 0xFFC8FF00),
-    SkinPresetColor("Hyper Cobalt", 0xFF0057FF, 0xFF2974FF, 0xFFC8FF00),
-    SkinPresetColor("Arctic Chalk", 0xFFF3F6FA, 0xFFE2E8F2, 0xFF0057FF),
-    SkinPresetColor("Laser Cyan", 0xFF00ECFF, 0xFF00C4FF, 0xFF0B0D12)
-)
+private enum class ReviewSubMenu(val title: String, val icon: ImageVector) {
+    CARD_INFO("Card Information", Icons.Filled.Badge),
+    CODES("QR & Barcodes", Icons.Filled.QrCode2),
+    HARDWARE("Physical Hardware", Icons.Filled.Memory),
+    LOOK_SYMBOL("Style & Flat Symbol", Icons.Filled.Palette)
+}
 
+/**
+ * Guided Add Card Flow:
+ * 1. Full-screen Front photo capture (`CAPTURE_FRONT`)
+ * 2. Full-screen Back photo capture (`CAPTURE_BACK`, or skip back)
+ * 3. Offline ML Kit OCR + multi-pass QR/Barcode + strict visual Chip/Magstripe + 100-Style matching (`ANALYZING`)
+ * 4. Interactive rotatable 3D Generated Card Preview (`PREVIEW_3D`)
+ * 5. Clean Separate-Menu Review & Edit workspace (`REVIEW_EDIT`) with zero forced encryption
+ */
 @Composable
 fun AddPassAndScannerOverlay(
     onClose: () -> Unit,
     onSavePass: (WalletPass) -> Unit,
-    onDecodeBarcodeFromPhoto: (Uri, (DecodedBarcode?) -> Unit) -> Unit,
-    onCloneCardFromPhoto: (Uri, (ClonedCardData?) -> Unit) -> Unit,
-    onCloneCardFromBitmap: (Bitmap, (ClonedCardData?) -> Unit) -> Unit,
+    onCloneCardFromFrontAndBack: (Bitmap, Bitmap?, (ClonedCardData?) -> Unit) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onCloneCardFromFrontAndBackUris: (Uri, Uri?, (ClonedCardData?) -> Unit) -> Unit,
     onImportPassFile: (Uri) -> Unit
 ) {
-    val context = LocalContext.current
+    var step by remember { mutableStateOf(AddCardStep.CAPTURE_FRONT) }
+    var frontBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var backBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var scanSummary by remember { mutableStateOf<String?>(null) }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Clone Photo, 1 = Manual / NFC, 2 = Live Scan & Import
-    var showCameraCapture by remember { mutableStateOf(false) }
-    var isAnalyzingPhoto by remember { mutableStateOf(false) }
-
-    BackHandler {
-        if (showCameraCapture) {
-            showCameraCapture = false
-        } else {
-            onClose()
-        }
-    }
-
-    // Shared form state populated directly by real OCR + QR/Barcode + Color cloning or manual input
-    var category by remember { mutableStateOf(PassCategory.LOYALTY_GIFT) }
+    // Extracted / Editable Real Card Info
     var title by remember { mutableStateOf("") }
     var issuer by remember { mutableStateOf("") }
     var subtitle by remember { mutableStateOf("") }
     var cardNumber by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(PassCategory.LOYALTY_GIFT) }
+    var hasChip by remember { mutableStateOf(false) }
+    var hasMagstripe by remember { mutableStateOf(false) }
+    var shortcutTarget by remember { mutableStateOf(ShortcutTarget.NONE) }
+
     var barcodeType by remember { mutableStateOf(BarcodeType.NONE) }
     var barcodeValue by remember { mutableStateOf("") }
-    var isNfcEnabled by remember { mutableStateOf(false) }
-    var isPinned by remember { mutableStateOf(true) }
-    var field1Label by remember { mutableStateOf("CARD / ID #") }
+    var backBarcodeType by remember { mutableStateOf(BarcodeType.NONE) }
+    var backBarcodeValue by remember { mutableStateOf("") }
+
+    var field1Label by remember { mutableStateOf("") }
     var field1Value by remember { mutableStateOf("") }
-    var field2Label by remember { mutableStateOf("INFO") }
+    var field2Label by remember { mutableStateOf("") }
     var field2Value by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var backNotes by remember { mutableStateOf("") }
 
     var primaryHex by remember { mutableLongStateOf(0xFFC8FF00) }
-    var secondaryHex by remember { mutableLongStateOf(0xFFB0EE00) }
-    var accentHex by remember { mutableLongStateOf(0xFF0B0D12) }
-    var skinStyle by remember { mutableStateOf(HoloSkinStyle.MARATHON_GRID) }
-    var shortcutTarget by remember { mutableStateOf(ShortcutTarget.GOOGLE_WALLET) }
-    var isDefaultTapShortcut by remember { mutableStateOf(true) }
-    var cloneStatusBanner by remember { mutableStateOf<String?>(null) }
+    var secondaryHex by remember { mutableLongStateOf(0xFF14171F) }
+    var accentHex by remember { mutableLongStateOf(0xFF0057FF) }
+    var skinStyle by remember { mutableStateOf(HoloSkinStyle.CIRCUIT_PRISM) }
+    var colorLayout by remember { mutableStateOf(CardColorLayout.TRI_STRIPE) }
+    var styleId by remember { mutableIntStateOf(0) }
+    var formFactorIndex by remember { mutableIntStateOf(0) }
+    var patternMotif by remember { mutableStateOf(PatternMotif.CIRCUIT_TRACES) }
+    var fontStyle by remember { mutableStateOf(CardFontStyle.AUDIOWIDE) }
+    var customFrontText by remember { mutableStateOf("") }
+    var customBackText by remember { mutableStateOf("") }
+    var extractedSymbolData by remember { mutableStateOf("") }
+    var extractedSymbolLabel by remember { mutableStateOf("") }
+    var symbolPosX by remember { mutableFloatStateOf(0.16f) }
+    var symbolPosY by remember { mutableFloatStateOf(0.17f) }
+    var symbolScale by remember { mutableFloatStateOf(0.22f) }
+    var useCustomSymbol by remember { mutableStateOf(true) }
+    var dbMatchedBrand by remember { mutableStateOf("") }
+    var dbRibbonStyle by remember { mutableStateOf("") }
+    var dbIssuerPlacement by remember { mutableStateOf("") }
+    var dbSymbolStyle by remember { mutableStateOf("") }
 
-    fun applyClonedData(cloned: ClonedCardData) {
-        primaryHex = cloned.skin.primaryHex
-        secondaryHex = cloned.skin.secondaryHex
-        accentHex = cloned.skin.accentHex
-        skinStyle = cloned.skin.suggestedStyle
-        category = cloned.suggestedCategory
-        if (cloned.title.isNotBlank()) title = cloned.title
-        if (cloned.issuer.isNotBlank()) issuer = cloned.issuer
-        if (cloned.subtitle.isNotBlank()) subtitle = cloned.subtitle
-        if (cloned.detectedNumber.isNotBlank()) cardNumber = cloned.detectedNumber
-        if (cloned.barcodeType != BarcodeType.NONE && cloned.barcodeValue.isNotBlank()) {
-            barcodeType = cloned.barcodeType
-            barcodeValue = cloned.barcodeValue
-        }
-        val entries = cloned.fields.entries.toList()
-        if (entries.isNotEmpty()) {
-            field1Label = entries[0].key
-            field1Value = entries[0].value
-        }
-        if (entries.size >= 2) {
-            field2Label = entries[1].key
-            field2Value = entries[1].value
-        }
-        if (cloned.rawOcrLines.isNotEmpty()) {
-            notes = cloned.rawOcrLines.joinToString("\n")
-        }
-        cloneStatusBanner = cloned.summaryMessage
+    fun recycleBitmaps() {
+        frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        backBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+        frontBitmap = null
+        backBitmap = null
     }
 
-    // Proper runtime CAMERA permission launcher before opening in-app CameraX capture
-    val cameraPermissionForClone = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showCameraCapture = true
-        } else {
-            cloneStatusBanner = "Camera permission is needed to take a photo, or use Pick Photo instead."
-        }
-    }
-
-    // Zero-permission Photo Picker for cloning a card from an existing photo
-    val clonePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            isAnalyzingPhoto = true
-            cloneStatusBanner = "Reading card text, numbers, QR/barcodes & colors..."
-            onCloneCardFromPhoto(uri) { cloned ->
-                isAnalyzingPhoto = false
-                if (cloned != null) {
-                    applyClonedData(cloned)
-                } else {
-                    cloneStatusBanner = "Could not load selected image. Please try another photo."
-                }
-            }
-        }
-    }
-
-    val barcodePhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            isAnalyzingPhoto = true
-            onCloneCardFromPhoto(uri) { cloned ->
-                isAnalyzingPhoto = false
-                if (cloned != null) {
-                    applyClonedData(cloned)
-                    selectedTab = 0
-                } else {
-                    onDecodeBarcodeFromPhoto(uri) { decoded ->
-                        if (decoded != null) {
-                            barcodeType = decoded.type
-                            barcodeValue = decoded.rawValue
-                            if (title.isBlank()) title = "Scanned ${decoded.type.displayName}"
-                            if (issuer.isBlank()) issuer = "OPTICAL CAPTURE"
-                            cloneStatusBanner = "Decoded ${decoded.type.displayName}: ${decoded.rawValue.take(28)}"
-                            selectedTab = 0
-                        } else {
-                            cloneStatusBanner = "No barcode or text found in selected photo."
-                        }
-                    }
-                }
-            }
-        }
+    DisposableEffect(Unit) {
+        onDispose { recycleBitmaps() }
     }
 
     val passFilePicker = rememberLauncherForActivityResult(
@@ -250,87 +189,604 @@ fun AddPassAndScannerOverlay(
     ) { uri ->
         if (uri != null) {
             onImportPassFile(uri)
+            recycleBitmaps()
             onClose()
         }
     }
 
-    val previewPass = WalletPass(
-        title = title.ifBlank { "Cloned Card" },
-        issuer = issuer.ifBlank { "KRYPTID VAULT" },
-        subtitle = subtitle.ifBlank { category.displayName },
-        category = category,
-        isPinned = isPinned,
-        isNfcEnabled = isNfcEnabled,
-        virtualTokenId = cardNumber.ifBlank { if (isNfcEnabled) "KRP-AUTO-GEN" else "" },
-        barcodeType = barcodeType,
-        barcodeValue = barcodeValue,
-        fields = buildMap {
-            if (category == PassCategory.WALLET_SHORTCUT) {
-                put("TARGET", shortcutTarget.displayName.uppercase())
-                put("MODE", if (isDefaultTapShortcut) "DEFAULT TAP" else "QUICK LAUNCH")
-            } else {
-                if (field1Label.isNotBlank() && field1Value.isNotBlank()) put(field1Label, field1Value)
-                if (field2Label.isNotBlank() && field2Value.isNotBlank()) put(field2Label, field2Value)
-            }
-        },
-        primaryHex = primaryHex,
-        secondaryHex = secondaryHex,
-        accentHex = accentHex,
-        skinStyle = skinStyle,
-        shortcutTarget = if (category == PassCategory.WALLET_SHORTCUT) shortcutTarget else ShortcutTarget.NONE,
-        isDefaultTapShortcut = isDefaultTapShortcut,
-        notes = notes
-    )
+    fun applyClonedData(cloned: ClonedCardData) {
+        title = cloned.title
+        issuer = cloned.issuer
+        subtitle = cloned.subtitle
+        cardNumber = cloned.detectedNumber
+        category = cloned.suggestedCategory
+        hasChip = cloned.hasChip
+        hasMagstripe = cloned.hasMagstripe
 
-    fun saveCurrentCard() {
-        val cleanTitle = title.trim().ifBlank { issuer.trim().ifBlank { "Cloned Pass" } }
-        val cleanIssuer = issuer.trim().ifBlank { category.shortLabel.uppercase() }
-        val cleanNumber = cardNumber.trim()
-        val finalFields = buildMap {
-            if (category == PassCategory.WALLET_SHORTCUT) {
-                put("TARGET", shortcutTarget.displayName.uppercase())
-                put("MODE", if (isDefaultTapShortcut) "DEFAULT TAP" else "QUICK LAUNCH")
+        barcodeType = cloned.barcodeType
+        barcodeValue = cloned.barcodeValue
+        backBarcodeType = cloned.backBarcodeType
+        backBarcodeValue = cloned.backBarcodeValue
+
+        val extraFields = cloned.fields.entries
+            .filterNot {
+                it.key.equals("CARD NO", ignoreCase = true) ||
+                    it.key.equals("CARD / ID #", ignoreCase = true) ||
+                    it.key.equals("MEMBER ID", ignoreCase = true)
             }
-            if (field1Label.isNotBlank() && field1Value.isNotBlank()) {
-                put(field1Label.trim().uppercase(), field1Value.trim())
-            } else if (cleanNumber.isNotBlank()) {
-                put("CARD / ID #", cleanNumber)
-            }
-            if (field2Label.isNotBlank() && field2Value.isNotBlank()) {
-                put(field2Label.trim().uppercase(), field2Value.trim())
-            }
-        }
-        val finalPass = WalletPass(
-            title = cleanTitle,
-            issuer = cleanIssuer,
-            subtitle = subtitle.trim().ifBlank { category.displayName },
-            category = category,
-            isPinned = isPinned,
-            isNfcEnabled = isNfcEnabled,
-            virtualTokenId = cleanNumber.ifBlank {
-                if (isNfcEnabled) VaultCryptoEngine.generateVirtualTokenId() else ""
-            },
-            hceAid = if (category == PassCategory.TRANSIT_ACCESS) {
-                KryptHceProtocol.AID_TRANSIT_ACCESS
+            .toList()
+        field1Label = extraFields.getOrNull(0)?.key.orEmpty()
+        field1Value = extraFields.getOrNull(0)?.value.orEmpty()
+        field2Label = extraFields.getOrNull(1)?.key.orEmpty()
+        field2Value = extraFields.getOrNull(1)?.value.orEmpty()
+
+        notes = cloned.rawFrontOcrLines.take(8).joinToString("\n")
+        backNotes = cloned.rawBackOcrLines.take(10).joinToString("\n")
+
+        primaryHex = cloned.skin.primaryHex
+        secondaryHex = cloned.skin.secondaryHex
+        accentHex = cloned.skin.accentHex
+        skinStyle = cloned.skin.suggestedStyle
+        colorLayout = cloned.colorLayout
+        styleId = cloned.matchedStyleId
+        formFactorIndex = cloned.matchedFormFactorIndex
+        patternMotif = cloned.matchedMotif
+        fontStyle = cloned.matchedFontStyle
+        customFrontText = cloned.customFrontText
+        customBackText = cloned.customBackText
+        extractedSymbolData = cloned.customSymbolData
+        extractedSymbolLabel = cloned.customSymbolLabel
+        symbolPosX = cloned.customSymbolPosX
+        symbolPosY = cloned.customSymbolPosY
+        symbolScale = cloned.customSymbolScale
+        useCustomSymbol = cloned.customSymbolData.isNotBlank()
+        dbMatchedBrand = cloned.dbMatchedBrand
+        dbRibbonStyle = cloned.dbRibbonStyle
+        dbIssuerPlacement = cloned.dbIssuerPlacement
+        dbSymbolStyle = cloned.dbSymbolStyle
+        scanSummary = cloned.summaryMessage
+    }
+
+    fun startAnalysis(front: Bitmap, back: Bitmap?) {
+        step = AddCardStep.ANALYZING
+        onCloneCardFromFrontAndBack(front, back) { cloned ->
+            if (cloned != null) {
+                applyClonedData(cloned)
             } else {
-                KryptHceProtocol.AID_CONTACTLESS_TOKEN
-            },
-            hceSecretHex = if (isNfcEnabled) VaultCryptoEngine.generateRandomHex(32) else "",
-            atc = 1,
-            ndefPayload = if (isNfcEnabled) "kryptid://pass/${cleanTitle.lowercase().replace(" ", "-")}" else "",
-            barcodeType = barcodeType,
+                scanSummary = "No text or barcode detected — you can enter card details manually."
+            }
+            step = AddCardStep.PREVIEW_3D
+        }
+    }
+
+    fun buildCurrentPass(): WalletPass {
+        val finalFields = linkedMapOf<String, String>()
+        if (cardNumber.isNotBlank()) finalFields["CARD NO"] = cardNumber.trim()
+        if (field1Label.isNotBlank() && field1Value.isNotBlank()) {
+            finalFields[field1Label.trim()] = field1Value.trim()
+        }
+        if (field2Label.isNotBlank() && field2Value.isNotBlank()) {
+            finalFields[field2Label.trim()] = field2Value.trim()
+        }
+        val effectiveTitle = title.trim().ifBlank { issuer.trim().ifBlank { "Untitled Card" } }
+        val effectiveIssuer = issuer.trim()
+
+        return WalletPass(
+            title = effectiveTitle,
+            issuer = effectiveIssuer,
+            subtitle = subtitle.trim(),
+            category = category,
+            hasChip = hasChip,
+            hasMagstripe = hasMagstripe,
+            isNfcEnabled = false, // Never force NFC tokenization / encryption onto scanned physical cards!
+            shortcutTarget = if (category == PassCategory.WALLET_SHORTCUT) {
+                if (shortcutTarget == ShortcutTarget.NONE) ShortcutTarget.GOOGLE_WALLET else shortcutTarget
+            } else ShortcutTarget.NONE,
+            barcodeType = if (barcodeValue.isBlank()) BarcodeType.NONE else barcodeType,
             barcodeValue = barcodeValue.trim(),
+            backBarcodeType = if (backBarcodeValue.isBlank()) BarcodeType.NONE else backBarcodeType,
+            backBarcodeValue = backBarcodeValue.trim(),
             fields = finalFields,
+            notes = notes.trim(),
+            backNotes = backNotes.trim(),
             primaryHex = primaryHex,
             secondaryHex = secondaryHex,
             accentHex = accentHex,
             skinStyle = skinStyle,
-            shortcutTarget = if (category == PassCategory.WALLET_SHORTCUT) shortcutTarget else ShortcutTarget.NONE,
-            isDefaultTapShortcut = isDefaultTapShortcut,
-            notes = notes.trim()
+            colorLayout = colorLayout,
+            customSymbolData = if (useCustomSymbol) extractedSymbolData else "",
+            customSymbolLabel = if (useCustomSymbol) extractedSymbolLabel else "",
+            symbolPosX = symbolPosX,
+            symbolPosY = symbolPosY,
+            symbolScale = symbolScale,
+            assetType = AssetType.CARD,
+            formFactorIndex = formFactorIndex,
+            styleId = styleId,
+            patternMotif = patternMotif,
+            fontStyle = fontStyle,
+            customFrontText = customFrontText.trim(),
+            customBackText = customBackText.trim(),
+            dbMatchedBrand = dbMatchedBrand,
+            dbRibbonStyle = dbRibbonStyle,
+            dbIssuerPlacement = dbIssuerPlacement,
+            dbSymbolStyle = dbSymbolStyle
         )
-        onSavePass(finalPass)
-        onClose()
+    }
+
+    BackHandler(enabled = step != AddCardStep.REVIEW_EDIT) {
+        when (step) {
+            AddCardStep.CAPTURE_FRONT -> {
+                recycleBitmaps()
+                onClose()
+            }
+            AddCardStep.CAPTURE_BACK -> {
+                frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+                frontBitmap = null
+                step = AddCardStep.CAPTURE_FRONT
+            }
+            AddCardStep.ANALYZING -> Unit
+            AddCardStep.PREVIEW_3D -> {
+                recycleBitmaps()
+                step = AddCardStep.CAPTURE_FRONT
+            }
+            AddCardStep.REVIEW_EDIT -> Unit
+        }
+    }
+
+    when (step) {
+        AddCardStep.CAPTURE_FRONT -> {
+            CardCaptureCameraStage(
+                isCapturingBack = false,
+                onCapturedBitmap = { bmp ->
+                    frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+                    frontBitmap = bmp
+                    step = AddCardStep.CAPTURE_BACK
+                },
+                onSkipBack = {},
+                onRetakeFront = {},
+                onManualEntry = {
+                    recycleBitmaps()
+                    step = AddCardStep.REVIEW_EDIT
+                },
+                onImportFile = {
+                    passFilePicker.launch(arrayOf("*/*"))
+                },
+                onCancel = {
+                    recycleBitmaps()
+                    onClose()
+                }
+            )
+        }
+
+        AddCardStep.CAPTURE_BACK -> {
+            CardCaptureCameraStage(
+                isCapturingBack = true,
+                onCapturedBitmap = { bmp ->
+                    backBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
+                    backBitmap = bmp
+                    val front = frontBitmap
+                    if (front != null) {
+                        startAnalysis(front, bmp)
+                    } else {
+                        step = AddCardStep.CAPTURE_FRONT
+                    }
+                },
+                onSkipBack = {
+                    val front = frontBitmap
+                    if (front != null) {
+                        startAnalysis(front, null)
+                    } else {
+                        step = AddCardStep.CAPTURE_FRONT
+                    }
+                },
+                onRetakeFront = {
+                    recycleBitmaps()
+                    step = AddCardStep.CAPTURE_FRONT
+                },
+                onManualEntry = {
+                    recycleBitmaps()
+                    step = AddCardStep.REVIEW_EDIT
+                },
+                onImportFile = {
+                    passFilePicker.launch(arrayOf("*/*"))
+                },
+                onCancel = {
+                    recycleBitmaps()
+                    onClose()
+                }
+            )
+        }
+
+        AddCardStep.ANALYZING -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+                contentAlignment = Alignment.Center
+            ) {
+                CyberGridBackdrop()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(32.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = MarathonVolt,
+                        strokeWidth = 4.dp,
+                        modifier = Modifier.size(52.dp)
+                    )
+                    Text(
+                        text = "BUILDING 3D CARD MODEL",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Reading card info, QR/barcodes, colors, flat symbol placement & matching across 100 styles offline...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        AddCardStep.PREVIEW_3D -> {
+            Generated3DCardPreviewStep(
+                pass = buildCurrentPass(),
+                scanSummary = scanSummary,
+                onAccept = { step = AddCardStep.REVIEW_EDIT },
+                onRetake = {
+                    recycleBitmaps()
+                    step = AddCardStep.CAPTURE_FRONT
+                },
+                onCancel = {
+                    recycleBitmaps()
+                    onClose()
+                }
+            )
+        }
+
+        AddCardStep.REVIEW_EDIT -> {
+            CardReviewAndEditStep(
+                previewPass = buildCurrentPass(),
+                title = title,
+                onTitleChange = { title = it },
+                issuer = issuer,
+                onIssuerChange = { issuer = it },
+                subtitle = subtitle,
+                onSubtitleChange = { subtitle = it },
+                cardNumber = cardNumber,
+                onCardNumberChange = { cardNumber = it },
+                category = category,
+                onCategoryChange = { category = it },
+                hasChip = hasChip,
+                onHasChipChange = { hasChip = it },
+                hasMagstripe = hasMagstripe,
+                onHasMagstripeChange = { hasMagstripe = it },
+                barcodeType = barcodeType,
+                onBarcodeTypeChange = { barcodeType = it },
+                barcodeValue = barcodeValue,
+                onBarcodeValueChange = { barcodeValue = it },
+                backBarcodeType = backBarcodeType,
+                onBackBarcodeTypeChange = { backBarcodeType = it },
+                backBarcodeValue = backBarcodeValue,
+                onBackBarcodeValueChange = { backBarcodeValue = it },
+                field1Label = field1Label,
+                onField1LabelChange = { field1Label = it },
+                field1Value = field1Value,
+                onField1ValueChange = { field1Value = it },
+                field2Label = field2Label,
+                onField2LabelChange = { field2Label = it },
+                field2Value = field2Value,
+                onField2ValueChange = { field2Value = it },
+                notes = notes,
+                onNotesChange = { notes = it },
+                backNotes = backNotes,
+                onBackNotesChange = { backNotes = it },
+                colorLayout = colorLayout,
+                styleId = styleId,
+                formFactorIndex = formFactorIndex,
+                onStyleSelected = { spec ->
+                    styleId = spec.id
+                    primaryHex = spec.primaryHex
+                    secondaryHex = spec.secondaryHex
+                    accentHex = spec.accentHex
+                    colorLayout = spec.colorLayout
+                    patternMotif = spec.motif
+                    fontStyle = spec.fontStyle
+                },
+                onFormFactorChange = { formFactorIndex = it },
+                onSelectColorLayout = { colorLayout = it },
+                extractedSymbolData = extractedSymbolData,
+                extractedSymbolLabel = extractedSymbolLabel,
+                useCustomSymbol = useCustomSymbol,
+                onUseCustomSymbolChange = { useCustomSymbol = it },
+                onBackToPreview = { step = AddCardStep.PREVIEW_3D },
+                onSave = {
+                    onSavePass(buildCurrentPass())
+                    recycleBitmaps()
+                    onClose()
+                },
+                onCancel = {
+                    recycleBitmaps()
+                    onClose()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun Generated3DCardPreviewStep(
+    pass: WalletPass,
+    scanSummary: String?,
+    onAccept: () -> Unit,
+    onRetake: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val rotationController = rememberCard3DRotationController()
+    val showingBack = rotationController.isShowingBack
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        CyberGridBackdrop()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .displayCutoutPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = MarathonVolt,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(2.dp, LightInk)
+                ) {
+                    Text(
+                        text = "3D CARD PREVIEW",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LightInk,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("preview_cancel_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel Adding Card",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Interactive3DCardStage(
+                    pass = pass,
+                    controller = rotationController,
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("preview_3d_card_stage")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (showingBack) "BACK · DRAG TO INSPECT" else "FRONT · DRAG TO INSPECT",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = { rotationController.animateFlipFrontBack() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("preview_flip_button")
+                    ) {
+                        Icon(Icons.Filled.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (showingBack) "VIEW FRONT" else "FLIP BACK", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                // Visual 3-Color Extracted Swatch Bar + Layout
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(pass.primaryHex, pass.secondaryHex, pass.accentHex).forEach { hex ->
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(hex))
+                                .border(2.dp, LightInk, CircleShape)
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text(
+                            text = pass.colorLayout.displayName.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                val matchedStyleSpec = remember(pass.styleId) {
+                    AssetDesignCatalog.styleFor(AssetType.CARD, pass.styleId)
+                }
+                val matchedFormSpec = remember(pass.formFactorIndex) {
+                    AssetDesignCatalog.formFactorFor(AssetType.CARD, pass.formFactorIndex)
+                }
+                // Only display badges for features ACTUALLY present on this card
+                val badges = buildList {
+                    add("${matchedStyleSpec.name.uppercase()} (#${pass.styleId + 1})")
+                    add(matchedFormSpec.name.uppercase())
+                    if (pass.customSymbolData.isNotBlank()) add(pass.customSymbolLabel.ifBlank { "FLAT SYMBOL" }.uppercase())
+                    if (pass.hasChip) add("EMV CHIP")
+                    if (pass.hasMagstripe) add("MAGSTRIPE")
+                    if (pass.barcodeType != BarcodeType.NONE && pass.barcodeValue.isNotBlank()) {
+                        add("FRONT ${pass.barcodeType.displayName.uppercase()}")
+                    }
+                    if (pass.backBarcodeType != BarcodeType.NONE && pass.backBarcodeValue.isNotBlank()) {
+                        add("BACK ${pass.backBarcodeType.displayName.uppercase()}")
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(badges) { badge ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!scanSummary.isNullOrBlank()) {
+                    Text(
+                        text = scanSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRetake,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("preview_retake_button")
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("RETAKE", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                }
+
+                Button(
+                    onClick = onAccept,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MarathonVolt,
+                        contentColor = LightInk
+                    ),
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .height(54.dp)
+                        .testTag("preview_accept_button")
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("CONTINUE", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardReviewAndEditStep(
+    previewPass: WalletPass,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    issuer: String,
+    onIssuerChange: (String) -> Unit,
+    subtitle: String,
+    onSubtitleChange: (String) -> Unit,
+    cardNumber: String,
+    onCardNumberChange: (String) -> Unit,
+    category: PassCategory,
+    onCategoryChange: (PassCategory) -> Unit,
+    hasChip: Boolean,
+    onHasChipChange: (Boolean) -> Unit,
+    hasMagstripe: Boolean,
+    onHasMagstripeChange: (Boolean) -> Unit,
+    barcodeType: BarcodeType,
+    onBarcodeTypeChange: (BarcodeType) -> Unit,
+    barcodeValue: String,
+    onBarcodeValueChange: (String) -> Unit,
+    backBarcodeType: BarcodeType,
+    onBackBarcodeTypeChange: (BarcodeType) -> Unit,
+    backBarcodeValue: String,
+    onBackBarcodeValueChange: (String) -> Unit,
+    field1Label: String,
+    onField1LabelChange: (String) -> Unit,
+    field1Value: String,
+    onField1ValueChange: (String) -> Unit,
+    field2Label: String,
+    onField2LabelChange: (String) -> Unit,
+    field2Value: String,
+    onField2ValueChange: (String) -> Unit,
+    notes: String,
+    onNotesChange: (String) -> Unit,
+    backNotes: String,
+    onBackNotesChange: (String) -> Unit,
+    colorLayout: CardColorLayout,
+    styleId: Int,
+    formFactorIndex: Int,
+    onStyleSelected: (com.example.data.model.AssetStyleSpec) -> Unit,
+    onFormFactorChange: (Int) -> Unit,
+    onSelectColorLayout: (CardColorLayout) -> Unit,
+    extractedSymbolData: String,
+    extractedSymbolLabel: String,
+    useCustomSymbol: Boolean,
+    onUseCustomSymbolChange: (Boolean) -> Unit,
+    onBackToPreview: () -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    var activeSubMenu by remember { mutableStateOf<ReviewSubMenu?>(null) }
+    val rotationController = rememberCard3DRotationController()
+    val showingBack = rotationController.isShowingBack
+
+    BackHandler {
+        if (activeSubMenu != null) {
+            activeSubMenu = null
+        } else {
+            onBackToPreview()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -339,983 +795,629 @@ fun AddPassAndScannerOverlay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .displayCutoutPadding()
         ) {
-            // Header
+            // Top Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("close_add_hub_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "CLONE & ADD CARD",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "On-device OCR · QR/Barcode · NFC · .pkpass",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = MaterialTheme.colorScheme.surface
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text("CLONE PHOTO", style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.testTag("tab_clone_photo")
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("MANUAL / NFC", style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.testTag("tab_manual_create")
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text("LIVE SCAN", style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.testTag("tab_live_scan")
-                )
-            }
-
-            when (selectedTab) {
-                // --- TAB 0: PHOTO CARD CLONER (REAL OCR + QR/BARCODE + COLORS) ---
-                0 -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        HoloPassCard(pass = previewPass)
-
-                        // Crash-free CameraX Capture & Photo Picker Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        showCameraCapture = true
-                                    } else {
-                                        cameraPermissionForClone.launch(Manifest.permission.CAMERA)
-                                    }
-                                },
-                                enabled = !isAnalyzingPhoto,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(2.dp, LightInk),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp)
-                                    .testTag("holo_snap_camera_button")
-                            ) {
-                                Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("TAKE PHOTO", style = MaterialTheme.typography.labelLarge)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    clonePhotoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                enabled = !isAnalyzingPhoto,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp)
-                                    .testTag("holo_pick_photo_button")
-                            ) {
-                                Icon(
-                                    Icons.Filled.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    "PICK PHOTO",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                            }
-                        }
-
-                        if (isAnalyzingPhoto) {
-                            ChamferedHudPanel(borderColor = MaterialTheme.colorScheme.primary) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = "Extracting real card text, numbers, QR/barcode & colors on-device...",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        } else if (cloneStatusBanner != null) {
-                            ChamferedHudPanel(
-                                borderColor = MaterialTheme.colorScheme.primary,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = cloneStatusBanner!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-
-                        // Real Editable Cloned Card Fields
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Card Title / Holder Name") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pass_title_input")
-                        )
-
-                        OutlinedTextField(
-                            value = issuer,
-                            onValueChange = { issuer = it },
-                            label = { Text("Issuer / Brand / Venue") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pass_issuer_input")
-                        )
-
-                        OutlinedTextField(
-                            value = cardNumber,
-                            onValueChange = { cardNumber = it },
-                            label = { Text("Embossed Card / Member / Pass Number") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("pass_number_input")
-                        )
-
-                        // Detected / Editable QR & Barcode Section
-                        Text(
-                            text = "QR CODE / BARCODE",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(BarcodeType.entries) { bt ->
-                                FilterChip(
-                                    selected = barcodeType == bt,
-                                    onClick = { barcodeType = bt },
-                                    label = { Text(bt.displayName) }
-                                )
-                            }
-                        }
-                        if (barcodeType != BarcodeType.NONE) {
-                            OutlinedTextField(
-                                value = barcodeValue,
-                                onValueChange = { barcodeValue = it },
-                                label = { Text("QR / Barcode Data") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("pass_barcode_value_input")
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = field1Label,
-                                onValueChange = { field1Label = it },
-                                label = { Text("Detail 1 Label") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.45f)
-                            )
-                            OutlinedTextField(
-                                value = field1Value,
-                                onValueChange = { field1Value = it },
-                                label = { Text("Detail 1 Value") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.55f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = field2Label,
-                                onValueChange = { field2Label = it },
-                                label = { Text("Detail 2 Label") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.45f)
-                            )
-                            OutlinedTextField(
-                                value = field2Value,
-                                onValueChange = { field2Value = it },
-                                label = { Text("Detail 2 Value") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.55f)
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = notes,
-                            onValueChange = { notes = it },
-                            label = { Text("Recognized Card Text / Notes") },
-                            minLines = 2,
-                            maxLines = 4,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        HoloStylePickerSection(
-                            selectedStyle = skinStyle,
-                            onSelectStyle = { skinStyle = it },
-                            selectedAccent = accentHex,
-                            onSelectPreset = { p ->
-                                primaryHex = p.primary
-                                secondaryHex = p.secondary
-                                accentHex = p.accent
-                            }
-                        )
-
-                        Button(
-                            onClick = { saveCurrentCard() },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(2.dp, LightInk),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("save_pass_button")
-                        ) {
-                            Text("SAVE CLONED CARD TO VAULT", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-
-                // --- TAB 1: MANUAL / NFC TOKEN / SYSTEM PAY BRIDGE ---
-                1 -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        HoloPassCard(pass = previewPass)
-
-                        Text(
-                            text = "CARD CATEGORY",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(PassCategory.entries) { cat ->
-                                FilterChip(
-                                    selected = category == cat,
-                                    onClick = {
-                                        category = cat
-                                        isNfcEnabled = cat.supportsNfcDefault
-                                    },
-                                    label = { Text(cat.shortLabel) }
-                                )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            label = { Text("Card Title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = issuer,
-                            onValueChange = { issuer = it },
-                            label = { Text("Issuer / Brand") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = cardNumber,
-                            onValueChange = { cardNumber = it },
-                            label = { Text("Card / Member / Token Number") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = subtitle,
-                            onValueChange = { subtitle = it },
-                            label = { Text("Subtitle (Optional)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        if (category == PassCategory.WALLET_SHORTCUT) {
-                            Text(
-                                text = "SYSTEM WALLET TARGET",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(listOf(ShortcutTarget.GOOGLE_WALLET, ShortcutTarget.SAMSUNG_WALLET, ShortcutTarget.NFC_SETTINGS)) { target ->
-                                    FilterChip(
-                                        selected = shortcutTarget == target,
-                                        onClick = { shortcutTarget = target },
-                                        label = { Text(target.displayName) }
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Default Background Tap Card", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "Tap phone directly while kryptID stays on screen",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(checked = isDefaultTapShortcut, onCheckedChange = { isDefaultTapShortcut = it })
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Enable Real NFC HCE Token", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "Generate local HMAC-SHA256 ISO-DEP key for contactless taps",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(checked = isNfcEnabled, onCheckedChange = { isNfcEnabled = it })
-                            }
-                        }
-
-                        HoloStylePickerSection(
-                            selectedStyle = skinStyle,
-                            onSelectStyle = { skinStyle = it },
-                            selectedAccent = accentHex,
-                            onSelectPreset = { p ->
-                                primaryHex = p.primary
-                                secondaryHex = p.secondary
-                                accentHex = p.accent
-                            }
-                        )
-
-                        Button(
-                            onClick = { saveCurrentCard() },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(2.dp, LightInk),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("save_holo_shortcut_button")
-                        ) {
-                            Text("SAVE TO ENCRYPTED VAULT", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-
-                // --- TAB 2: LIVE CAMERAX BARCODE STREAM & .PKPASS FILE IMPORT ---
-                2 -> {
-                    LiveCameraScanAndImportTab(
-                        onBarcodeDecoded = { decoded ->
-                            barcodeType = decoded.type
-                            barcodeValue = decoded.rawValue
-                            if (cardNumber.isBlank() && decoded.rawValue.length <= 28 && !decoded.rawValue.startsWith("http", true)) {
-                                cardNumber = decoded.rawValue
-                            }
-                            if (title.isBlank()) title = "Scanned ${decoded.type.displayName}"
-                            if (issuer.isBlank()) issuer = "OPTICAL SCAN"
-                            category = PassCategory.LOYALTY_GIFT
-                            cloneStatusBanner = "Locked onto ${decoded.type.displayName}: ${decoded.rawValue.take(32)}"
-                            selectedTab = 0
-                        },
-                        onPickBarcodePhoto = {
-                            barcodePhotoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onImportFile = {
-                            passFilePicker.launch(arrayOf("*/*"))
-                        }
-                    )
-                }
-            }
-        }
-
-        // Full-Screen Crash-Free In-App CameraX Card Photo Capture Overlay
-        if (showCameraCapture) {
-            CardPhotoCaptureOverlay(
-                onClose = { showCameraCapture = false },
-                onPhotoCaptured = { capturedBitmap ->
-                    showCameraCapture = false
-                    isAnalyzingPhoto = true
-                    cloneStatusBanner = "Reading card text, numbers, QR/barcodes & colors..."
-                    onCloneCardFromBitmap(capturedBitmap) { cloned ->
-                        isAnalyzingPhoto = false
-                        runCatching { capturedBitmap.recycle() }
-                        if (cloned != null) {
-                            applyClonedData(cloned)
-                        } else {
-                            cloneStatusBanner = "Photo captured, but could not analyze. Try better lighting."
-                        }
-                    }
-                },
-                onCaptureError = { msg ->
-                    showCameraCapture = false
-                    cloneStatusBanner = msg
-                }
-            )
-        }
-    }
-}
-
-/**
- * Full-resolution in-app CameraX ImageCapture viewfinder for photographing physical cards.
- * Uses CameraX directly inside the app so it never throws SecurityException on ACTION_IMAGE_CAPTURE,
- * never backgrounds the app, and captures sharp full-resolution photos for OCR + QR scanning.
- */
-@Composable
-private fun CardPhotoCaptureOverlay(
-    onClose: () -> Unit,
-    onPhotoCaptured: (Bitmap) -> Unit,
-    onCaptureError: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
-    var isTaking by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val previewView = PreviewView(ctx)
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                cameraProviderFuture.addListener(
-                    {
-                        runCatching {
-                            val cameraProvider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                            val capture = ImageCapture.Builder()
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                .build()
-                            imageCapture = capture
-                            cameraProvider.unbindAll()
-                            val selector = if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                                CameraSelector.DEFAULT_BACK_CAMERA
-                            } else {
-                                CameraSelector.DEFAULT_FRONT_CAMERA
-                            }
-                            cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
-                        }.onFailure { err ->
-                            onCaptureError("Camera unavailable: ${err.message ?: "Use Pick Photo instead"}")
-                        }
-                    },
-                    ContextCompat.getMainExecutor(ctx)
-                )
-                previewView
-            }
-        )
-
-        // Top close bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-                .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-            ) {
-                Text(
-                    text = "ALIGN CARD INSIDE FRAME",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
-                    .testTag("close_camera_capture_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close Camera",
-                    tint = Color.White
-                )
-            }
-        }
-
-        // Card-aspect alignment reticle in center
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth(0.86f)
-                .height(215.dp)
-                .border(
-                    width = 2.6.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(16.dp)
-                )
-        )
-
-        // Bottom Capture Shutter Button
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = {
-                    val capture = imageCapture
-                    if (capture == null) {
-                        onCaptureError("Camera still initializing. Try again.")
-                        return@Button
-                    }
-                    isTaking = true
-                    capture.takePicture(
-                        executor,
-                        object : ImageCapture.OnImageCapturedCallback() {
-                            override fun onCaptureSuccess(image: ImageProxy) {
-                                val rotatedBitmap = try {
-                                    val raw = image.toBitmap()
-                                    val rotation = image.imageInfo.rotationDegrees
-                                    if (rotation != 0) {
-                                        val m = Matrix().apply { postRotate(rotation.toFloat()) }
-                                        val rotated = Bitmap.createBitmap(
-                                            raw, 0, 0, raw.width, raw.height, m, true
-                                        )
-                                        if (rotated !== raw) raw.recycle()
-                                        rotated
-                                    } else {
-                                        raw
-                                    }
-                                } catch (e: Exception) {
-                                    null
-                                } finally {
-                                    image.close()
-                                }
-
-                                ContextCompat.getMainExecutor(context).execute {
-                                    isTaking = false
-                                    if (rotatedBitmap != null) {
-                                        onPhotoCaptured(rotatedBitmap)
-                                    } else {
-                                        onCaptureError("Could not process captured frame. Please retry.")
-                                    }
-                                }
-                            }
-
-                            override fun onError(exception: ImageCaptureException) {
-                                ContextCompat.getMainExecutor(context).execute {
-                                    isTaking = false
-                                    onCaptureError("Capture failed: ${exception.message ?: "Retry or use Pick Photo"}")
-                                }
-                            }
-                        }
-                    )
-                },
-                enabled = !isTaking,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(2.dp, LightInk),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("capture_card_shutter_button")
-            ) {
-                if (isTaking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("CAPTURING...", style = MaterialTheme.typography.labelLarge)
-                } else {
-                    Icon(Icons.Filled.CameraAlt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("CAPTURE & CLONE CARD", style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HoloStylePickerSection(
-    selectedStyle: HoloSkinStyle,
-    onSelectStyle: (HoloSkinStyle) -> Unit,
-    selectedAccent: Long,
-    onSelectPreset: (SkinPresetColor) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "CARD PATTERN",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.secondary
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(HoloSkinStyle.entries) { style ->
-                FilterChip(
-                    selected = selectedStyle == style,
-                    onClick = { onSelectStyle(style) },
-                    label = { Text(style.displayName) }
-                )
-            }
-        }
-        Text(
-            text = "QUICK MARATHON COLORS",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.secondary
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(SKIN_PRESETS) { preset ->
-                val active = selectedAccent == preset.accent
-                Surface(
-                    onClick = { onSelectPreset(preset) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(preset.primary),
-                    border = BorderStroke(
-                        width = if (active) 2.4.dp else 1.5.dp,
-                        color = LightInk
-                    )
-                ) {
+                val sub = activeSubMenu
+                if (sub != null) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .background(Color(preset.accent), RoundedCornerShape(3.dp))
-                        )
-                        val chipBg = Color(preset.primary)
-                        val chipInk = if (
-                            (chipBg.red * 0.299f + chipBg.green * 0.587f + chipBg.blue * 0.114f) > 0.55f
-                        ) LightInk else Color.White
+                        IconButton(
+                            onClick = { activeSubMenu = null },
+                            modifier = Modifier.testTag("review_submenu_back")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Review Menu")
+                        }
                         Text(
-                            text = preset.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = chipInk,
+                            text = sub.title.uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                     }
+                } else {
+                    Text(
+                        text = "REVIEW CARD",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 }
-            }
-        }
-    }
-}
 
-@Composable
-private fun LiveCameraScanAndImportTab(
-    onBarcodeDecoded: (DecodedBarcode) -> Unit,
-    onPickBarcodePhoto: () -> Unit,
-    onImportFile: () -> Unit
-) {
-    val context = LocalContext.current
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasCameraPermission = granted
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(
-            text = "LIVE QR & BARCODE SCANNER",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        if (hasCameraPermission) {
-            CameraXBarcodePreview(
-                onBarcodeDecoded = onBarcodeDecoded,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(270.dp)
-            )
-        } else {
-            ChamferedHudPanel(borderColor = MaterialTheme.colorScheme.outline) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("edit_top_cancel_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.QrCodeScanner,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp)
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cancel Adding Card",
+                        tint = MaterialTheme.colorScheme.onBackground
                     )
-                    Text(
-                        text = "Allow camera access to scan live QR, Aztec, PDF417 boarding passes, or store barcodes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(2.dp, LightInk),
+                }
+            }
+
+            // Live Compact 3D Preview + Flip
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Interactive3DCardStage(
+                    pass = previewPass,
+                    controller = rotationController,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = { rotationController.animateFlipFrontBack() },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("edit_flip_preview_button")
+                ) {
+                    Icon(Icons.Filled.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (showingBack) "VIEW FRONT" else "VIEW BACK", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Clean Separate-Menu Content Area
+            AnimatedContent(
+                targetState = activeSubMenu,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "review_submenu_transition",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { sub ->
+                when (sub) {
+                    null -> {
+                        val codesSummary = buildList {
+                            if (barcodeType != BarcodeType.NONE && barcodeValue.isNotBlank()) add("Front ${barcodeType.displayName}")
+                            if (backBarcodeType != BarcodeType.NONE && backBarcodeValue.isNotBlank()) add("Back ${backBarcodeType.displayName}")
+                        }.joinToString(" · ").ifBlank { "None detected" }
+
+                        val hwSummary = buildList {
+                            if (hasChip) add("EMV Chip")
+                            if (hasMagstripe) add("Magstripe")
+                        }.joinToString(" · ").ifBlank { "No chip or magstripe" }
+
+                        val styleSpec = AssetDesignCatalog.styleFor(AssetType.CARD, styleId)
+                        val formSpec = AssetDesignCatalog.formFactorFor(AssetType.CARD, formFactorIndex)
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ReviewMenuTile(
+                                title = ReviewSubMenu.CARD_INFO.title,
+                                subtitle = listOf(issuer, title, cardNumber).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Tap to add card details" },
+                                icon = ReviewSubMenu.CARD_INFO.icon,
+                                testTag = "review_menu_info",
+                                onClick = { activeSubMenu = ReviewSubMenu.CARD_INFO }
+                            )
+                            ReviewMenuTile(
+                                title = ReviewSubMenu.CODES.title,
+                                subtitle = codesSummary,
+                                icon = ReviewSubMenu.CODES.icon,
+                                testTag = "review_menu_codes",
+                                onClick = { activeSubMenu = ReviewSubMenu.CODES }
+                            )
+                            ReviewMenuTile(
+                                title = ReviewSubMenu.HARDWARE.title,
+                                subtitle = hwSummary,
+                                icon = ReviewSubMenu.HARDWARE.icon,
+                                testTag = "review_menu_hardware",
+                                onClick = { activeSubMenu = ReviewSubMenu.HARDWARE }
+                            )
+                            ReviewMenuTile(
+                                title = ReviewSubMenu.LOOK_SYMBOL.title,
+                                subtitle = "#${styleId + 1} ${styleSpec.name} · ${formSpec.name}",
+                                icon = ReviewSubMenu.LOOK_SYMBOL.icon,
+                                testTag = "review_menu_look",
+                                onClick = { activeSubMenu = ReviewSubMenu.LOOK_SYMBOL }
+                            )
+                        }
+                    }
+
+                    ReviewSubMenu.CARD_INFO -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = onTitleChange,
+                                label = { Text("Card Name / Title") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_title_input")
+                            )
+                            OutlinedTextField(
+                                value = issuer,
+                                onValueChange = onIssuerChange,
+                                label = { Text("Issuer / Brand") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_issuer_input")
+                            )
+                            OutlinedTextField(
+                                value = cardNumber,
+                                onValueChange = onCardNumberChange,
+                                label = { Text("Card / Member Number") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_card_number_input")
+                            )
+                            OutlinedTextField(
+                                value = subtitle,
+                                onValueChange = onSubtitleChange,
+                                label = { Text("Subtitle / Holder / Tier") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_subtitle_input")
+                            )
+
+                            Text(
+                                text = "CATEGORY",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PassCategory.entries.forEach { cat ->
+                                    FilterChip(
+                                        selected = category == cat,
+                                        onClick = { onCategoryChange(cat) },
+                                        label = { Text(cat.shortLabel, style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = field1Label,
+                                    onValueChange = onField1LabelChange,
+                                    label = { Text("Field 1") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.45f)
+                                )
+                                OutlinedTextField(
+                                    value = field1Value,
+                                    onValueChange = onField1ValueChange,
+                                    label = { Text("Value") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.55f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = field2Label,
+                                    onValueChange = onField2LabelChange,
+                                    label = { Text("Field 2") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.45f)
+                                )
+                                OutlinedTextField(
+                                    value = field2Value,
+                                    onValueChange = onField2ValueChange,
+                                    label = { Text("Value") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.55f)
+                                )
+                            }
+                            OutlinedTextField(
+                                value = notes,
+                                onValueChange = onNotesChange,
+                                label = { Text("Front Notes") },
+                                minLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_front_notes_input")
+                            )
+                            OutlinedTextField(
+                                value = backNotes,
+                                onValueChange = onBackNotesChange,
+                                label = { Text("Back Notes") },
+                                minLines = 2,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("edit_back_notes_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    ReviewSubMenu.CODES -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "FRONT QR / BARCODE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            BarcodeTypePickerRow(
+                                selected = barcodeType,
+                                onSelect = {
+                                    onBarcodeTypeChange(it)
+                                    if (it == BarcodeType.NONE) onBarcodeValueChange("")
+                                },
+                                tagPrefix = "front_bc"
+                            )
+                            if (barcodeType != BarcodeType.NONE) {
+                                OutlinedTextField(
+                                    value = barcodeValue,
+                                    onValueChange = onBarcodeValueChange,
+                                    label = { Text("Front ${barcodeType.displayName} Value") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("edit_front_barcode_input")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "BACK QR / BARCODE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            BarcodeTypePickerRow(
+                                selected = backBarcodeType,
+                                onSelect = {
+                                    onBackBarcodeTypeChange(it)
+                                    if (it == BarcodeType.NONE) onBackBarcodeValueChange("")
+                                },
+                                tagPrefix = "back_bc"
+                            )
+                            if (backBarcodeType != BarcodeType.NONE) {
+                                OutlinedTextField(
+                                    value = backBarcodeValue,
+                                    onValueChange = onBackBarcodeValueChange,
+                                    label = { Text("Back ${backBarcodeType.displayName} Value") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("edit_back_barcode_input")
+                                )
+                            }
+                        }
+                    }
+
+                    ReviewSubMenu.HARDWARE -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FeatureToggleRow(
+                                label = "Physical Smart Chip on Front",
+                                subtitle = "Enable only if your physical card has a metallic EMV chip",
+                                checked = hasChip,
+                                onCheckedChange = onHasChipChange,
+                                tag = "toggle_has_chip"
+                            )
+                            FeatureToggleRow(
+                                label = "Magnetic Stripe on Back",
+                                subtitle = "Enable only if your physical card has a dark magstripe",
+                                checked = hasMagstripe,
+                                onCheckedChange = onHasMagstripeChange,
+                                tag = "toggle_has_magstripe"
+                            )
+                        }
+                    }
+
+                    ReviewSubMenu.LOOK_SYMBOL -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (extractedSymbolData.isNotBlank()) {
+                                FeatureToggleRow(
+                                    label = "Show Flat Card Symbol",
+                                    subtitle = extractedSymbolLabel.ifBlank { "Extracted flat card emblem" },
+                                    checked = useCustomSymbol,
+                                    onCheckedChange = onUseCustomSymbolChange,
+                                    tag = "toggle_custom_symbol"
+                                )
+                            }
+
+                            Text(
+                                text = "COLOR LAYOUT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(CardColorLayout.entries) { layout ->
+                                    FilterChip(
+                                        selected = colorLayout == layout,
+                                        onClick = { onSelectColorLayout(layout) },
+                                        label = { Text(layout.displayName, style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "3D CARD SHAPE (10)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(AssetDesignCatalog.formFactorsFor(AssetType.CARD)) { ff ->
+                                    FilterChip(
+                                        selected = formFactorIndex == ff.index,
+                                        onClick = { onFormFactorChange(ff.index) },
+                                        label = { Text("${ff.index + 1}. ${ff.name}", style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "STYLE PRESETS (100)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(AssetDesignCatalog.cardStyles) { spec ->
+                                    val selected = styleId == spec.id
+                                    Surface(
+                                        onClick = { onStyleSelected(spec) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            width = if (selected) 2.2.dp else 1.2.dp,
+                                            color = if (selected) MarathonVolt else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("edit_card_style_${spec.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(spec.primaryHex))
+                                                    .border(1.dp, LightInk, CircleShape)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(spec.accentHex))
+                                                    .border(1.dp, LightInk, CircleShape)
+                                            )
+                                            Text(
+                                                text = "#${spec.id + 1} ${spec.name}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sticky Bottom Save / Cancel Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
-                            .height(48.dp)
-                            .testTag("grant_camera_button")
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("edit_cancel_operation_button")
                     ) {
-                        Text("ENABLE CAMERA SCANNER", style = MaterialTheme.typography.labelMedium)
+                        Text("CANCEL", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = onSave,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MarathonVolt,
+                            contentColor = LightInk
+                        ),
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(52.dp)
+                            .testTag("edit_save_card_button")
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("SAVE CARD", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
         }
+    }
+}
 
-        ChamferedHudPanel(borderColor = MaterialTheme.colorScheme.outline) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+@Composable
+private fun ReviewMenuTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(40.dp)
             ) {
-                Text(
-                    text = "PHOTO & PASS FILE IMPORT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                OutlinedButton(
-                    onClick = onPickBarcodePhoto,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("pick_barcode_photo_button")
-                ) {
-                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.onBackground)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("CLONE FROM PHOTO / SCREENSHOT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onBackground)
-                }
-
-                OutlinedButton(
-                    onClick = onImportFile,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("import_pkpass_button")
-                ) {
-                    Icon(Icons.Filled.FileOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("IMPORT .PKPASS OR .JSON PASS FILE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun CameraXBarcodePreview(
-    onBarcodeDecoded: (DecodedBarcode) -> Unit,
-    modifier: Modifier = Modifier
+private fun FeatureToggleRow(
+    label: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    tag: String
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    var alreadyDecoded by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
-    }
-
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Color.Black)
-            .border(2.dp, MaterialTheme.colorScheme.primary, shape)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                val previewView = PreviewView(ctx)
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                cameraProviderFuture.addListener(
-                    {
-                        runCatching {
-                            val cameraProvider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                            @Suppress("DEPRECATION")
-                            val analysis = ImageAnalysis.Builder()
-                                .setTargetResolution(Size(960, 720))
-                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build()
-
-                            analysis.setAnalyzer(executor) { imageProxy ->
-                                try {
-                                    if (!alreadyDecoded) {
-                                        val plane = imageProxy.planes.firstOrNull()
-                                        if (plane != null) {
-                                            val buf = plane.buffer
-                                            val bytes = ByteArray(buf.remaining())
-                                            buf.get(bytes)
-                                            val decoded = BarcodeEngine.decodeBarcodeFromYuv(
-                                                bytes,
-                                                imageProxy.width,
-                                                imageProxy.height
-                                            )
-                                            if (decoded != null) {
-                                                alreadyDecoded = true
-                                                ContextCompat.getMainExecutor(ctx).execute {
-                                                    onBarcodeDecoded(decoded)
-                                                }
-                                            }
-                                        }
-                                    }
-                                } finally {
-                                    imageProxy.close()
-                                }
-                            }
-
-                            cameraProvider.unbindAll()
-                            val selector = if (cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                                CameraSelector.DEFAULT_BACK_CAMERA
-                            } else {
-                                CameraSelector.DEFAULT_FRONT_CAMERA
-                            }
-                            cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
-                        }
-                    },
-                    ContextCompat.getMainExecutor(ctx)
-                )
-                previewView
-            }
-        )
-
-        Box(
+        Row(
             modifier = Modifier
-                .align(Alignment.Center)
-                .size(width = 210.dp, height = 140.dp)
-                .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-        )
-        Surface(
-            color = Color.Black.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(10.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "ALIGN QR · AZTEC · PDF417 · BARCODE",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(text = label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.testTag(tag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BarcodeTypePickerRow(
+    selected: BarcodeType,
+    onSelect: (BarcodeType) -> Unit,
+    tagPrefix: String
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(BarcodeType.entries) { type ->
+            FilterChip(
+                selected = selected == type,
+                onClick = { onSelect(type) },
+                label = { Text(type.displayName, style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("${tagPrefix}_${type.name.lowercase()}")
             )
         }
     }

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.nfc.Tag
 import android.os.Build
 import android.provider.MediaStore
+import androidx.core.graphics.scale
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.VaultDatabase
@@ -302,7 +303,7 @@ class KryptViewModel(application: Application) : AndroidViewModel(application) {
             } else pass
 
             repository.upsertPass(prepared)
-                .onSuccess { _snackbarEvents.tryEmit("Encrypted & saved \"${prepared.title}\"") }
+                .onSuccess { _snackbarEvents.tryEmit("Saved \"${prepared.title}\"") }
                 .onFailure { _snackbarEvents.tryEmit(it.message ?: "Failed to save pass") }
         }
     }
@@ -382,7 +383,7 @@ class KryptViewModel(application: Application) : AndroidViewModel(application) {
             val cloned = withContext(Dispatchers.IO) {
                 loadBitmapFromUri(uri)?.let { bmp ->
                     try {
-                        CardCloneAnalyzer.analyzeCardBitmap(bmp)
+                        CardCloneAnalyzer.analyzeCardBitmap(bmp, getApplication())
                     } finally {
                         runCatching { bmp.recycle() }
                     }
@@ -404,16 +405,55 @@ class KryptViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cloneCardFromBitmap(bitmap: Bitmap, onResult: (ClonedCardData?) -> Unit) {
+        cloneCardFromFrontAndBack(frontBitmap = bitmap, backBitmap = null, onResult = onResult)
+    }
+
+    fun cloneCardFromFrontAndBack(
+        frontBitmap: Bitmap,
+        backBitmap: Bitmap?,
+        onResult: (ClonedCardData?) -> Unit
+    ) {
         viewModelScope.launch {
             val cloned = runCatching {
-                CardCloneAnalyzer.analyzeCardBitmap(bitmap)
+                CardCloneAnalyzer.analyzeFrontAndBack(frontBitmap, backBitmap, getApplication())
             }.getOrNull()
             if (cloned != null) {
                 _hapticPulseEvents.tryEmit(Unit)
                 repository.logActivity(
                     TapLogEntry(
                         direction = TapLogDirection.BARCODE_SCANNED,
-                        passTitle = cloned.title.ifBlank { "Camera Card Clone" },
+                        passTitle = cloned.title.ifBlank { "Card Clone" },
+                        summary = cloned.summaryMessage,
+                        statusWord = "OK"
+                    )
+                )
+            }
+            onResult(cloned)
+        }
+    }
+
+    fun cloneCardFromFrontAndBackUris(
+        frontUri: Uri,
+        backUri: Uri?,
+        onResult: (ClonedCardData?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val cloned = withContext(Dispatchers.IO) {
+                val frontBmp = loadBitmapFromUri(frontUri) ?: return@withContext null
+                val backBmp = backUri?.let { loadBitmapFromUri(it) }
+                try {
+                    CardCloneAnalyzer.analyzeFrontAndBack(frontBmp, backBmp, getApplication())
+                } finally {
+                    runCatching { frontBmp.recycle() }
+                    if (backBmp != null) runCatching { backBmp.recycle() }
+                }
+            }
+            if (cloned != null) {
+                _hapticPulseEvents.tryEmit(Unit)
+                repository.logActivity(
+                    TapLogEntry(
+                        direction = TapLogDirection.BARCODE_SCANNED,
+                        passTitle = cloned.title.ifBlank { "Photo Card Clone" },
                         summary = cloned.summaryMessage,
                         statusWord = "OK"
                     )
@@ -631,11 +671,9 @@ class KryptViewModel(application: Application) : AndroidViewModel(application) {
                 val maxDim = maxOf(raw.width, raw.height)
                 if (maxDim > 1800) {
                     val scale = 1800f / maxDim
-                    val scaled = Bitmap.createScaledBitmap(
-                        raw,
+                    val scaled = raw.scale(
                         (raw.width * scale).toInt().coerceAtLeast(1),
-                        (raw.height * scale).toInt().coerceAtLeast(1),
-                        true
+                        (raw.height * scale).toInt().coerceAtLeast(1)
                     )
                     if (scaled !== raw) raw.recycle()
                     scaled

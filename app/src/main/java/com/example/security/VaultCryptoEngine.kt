@@ -130,9 +130,7 @@ object VaultCryptoEngine {
             @Suppress("DEPRECATION")
             builder.setUserAuthenticationValidityDurationSeconds(-1)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            builder.setInvalidatedByBiometricEnrollment(true)
-        }
+        builder.setInvalidatedByBiometricEnrollment(true)
         keyGenerator.init(builder.build())
         return keyGenerator.generateKey()
     }

@@ -26,11 +26,15 @@ enum class PassCategory(
 
 enum class BarcodeType(val displayName: String) {
     QR_CODE("QR Code"),
+    DATA_MATRIX("Data Matrix"),
     AZTEC("Aztec"),
     PDF_417("PDF417"),
     CODE_128("Code 128"),
     EAN_13("EAN-13"),
-    NONE("No Barcode")
+    NONE("No Barcode");
+
+    val is2DSquare: Boolean
+        get() = this == QR_CODE || this == DATA_MATRIX || this == AZTEC
 }
 
 enum class HoloSkinStyle(val displayName: String) {
@@ -39,6 +43,15 @@ enum class HoloSkinStyle(val displayName: String) {
     NEON_WAVE("Cyber Wave"),
     TRON_LASER("Tron Laser"),
     CARBON_HEX("Carbon Hex")
+}
+
+enum class CardColorLayout(val displayName: String) {
+    TRI_STRIPE("Tri-Color Bands"),
+    DIAGONAL_SLASH("Diagonal Slash"),
+    HORIZONTAL_SPLIT("Top / Bottom Split"),
+    VERTICAL_SPLIT("Left / Right Split"),
+    FRAMED_INSET("Framed Block"),
+    SOLID_BAND("Base + Accent Band")
 }
 
 enum class ShortcutTarget(val displayName: String) {
@@ -55,23 +68,51 @@ data class WalletPass(
     val issuer: String,
     val subtitle: String = "",
     val category: PassCategory,
+    val assetType: AssetType = AssetType.CARD,
+    val formFactorIndex: Int = 0,
+    val styleId: Int = 0,
+    val patternMotif: PatternMotif = PatternMotif.TACTICAL_GRID,
+    val fontStyle: CardFontStyle = CardFontStyle.AUDIOWIDE,
+    val language: CardLanguage = CardLanguage.ENGLISH,
+    val presetSymbolId: String = "",
+    val customFrontText: String = "",
+    val customBackText: String = "",
+    val frontFreehandData: String = "",
+    val backFreehandData: String = "",
+    val keyAlgorithm: String = "",
+    val keyHashHex: String = "",
     val isPinned: Boolean = false,
+    val hasChip: Boolean = false,
+    val hasMagstripe: Boolean = false,
     val isNfcEnabled: Boolean = false,
     val virtualTokenId: String = "",
     val hceAid: String = "F04B5259505401",
     val hceSecretHex: String = "",
     val atc: Int = 1,
     val ndefPayload: String = "",
-    val barcodeType: BarcodeType = BarcodeType.QR_CODE,
+    val barcodeType: BarcodeType = BarcodeType.NONE,
     val barcodeValue: String = "",
+    val backBarcodeType: BarcodeType = BarcodeType.NONE,
+    val backBarcodeValue: String = "",
+    val backNotes: String = "",
     val fields: Map<String, String> = emptyMap(),
     val primaryHex: Long = 0xFFC8FF00,
     val secondaryHex: Long = 0xFFB0EE00,
     val accentHex: Long = 0xFF0B0D12,
     val skinStyle: HoloSkinStyle = HoloSkinStyle.MARATHON_GRID,
+    val colorLayout: CardColorLayout = CardColorLayout.TRI_STRIPE,
+    val customSymbolData: String = "",
+    val customSymbolLabel: String = "",
+    val symbolPosX: Float = 0.80f,
+    val symbolPosY: Float = 0.24f,
+    val symbolScale: Float = 0.20f,
     val shortcutTarget: ShortcutTarget = ShortcutTarget.NONE,
     val isDefaultTapShortcut: Boolean = false,
     val notes: String = "",
+    val dbMatchedBrand: String = "",
+    val dbRibbonStyle: String = "",
+    val dbIssuerPlacement: String = "",
+    val dbSymbolStyle: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
