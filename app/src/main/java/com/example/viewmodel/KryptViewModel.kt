@@ -413,9 +413,21 @@ class KryptViewModel(application: Application) : AndroidViewModel(application) {
         backBitmap: Bitmap?,
         onResult: (ClonedCardData?) -> Unit
     ) {
+        cloneCardFromFrontAndBackFrames(
+            frontFrames = listOf(frontBitmap),
+            backFrames = if (backBitmap != null) listOf(backBitmap) else emptyList(),
+            onResult = onResult
+        )
+    }
+
+    fun cloneCardFromFrontAndBackFrames(
+        frontFrames: List<Bitmap>,
+        backFrames: List<Bitmap>,
+        onResult: (ClonedCardData?) -> Unit
+    ) {
         viewModelScope.launch {
             val cloned = runCatching {
-                CardCloneAnalyzer.analyzeFrontAndBack(frontBitmap, backBitmap, getApplication())
+                CardCloneAnalyzer.analyzeFrontAndBackFrames(frontFrames, backFrames, getApplication())
             }.getOrNull()
             if (cloned != null) {
                 _hapticPulseEvents.tryEmit(Unit)

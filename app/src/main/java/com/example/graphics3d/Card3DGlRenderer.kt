@@ -13,6 +13,7 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Log
 import android.view.TextureView
+import com.example.data.model.AnchorKind
 import com.example.data.model.AssetDesignCatalog
 import com.example.data.model.AssetType
 import com.example.data.model.BarcodeType
@@ -120,9 +121,11 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
         private var uModel = 0
         private var uUseTexture = 0
         private var uUseNormalMap = 0
+        private var uUsePbrMap = 0
         private var uBaseColor = 0
         private var uAlbedoTex = 0
         private var uNormalTex = 0
+        private var uPbrTex = 0
         private var uSpecularStrength = 0
         private var uShininess = 0
         private var uAlpha = 0
@@ -230,9 +233,11 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             uModel = GLES20.glGetUniformLocation(programId, "uModelMatrix")
             uUseTexture = GLES20.glGetUniformLocation(programId, "uUseTexture")
             uUseNormalMap = GLES20.glGetUniformLocation(programId, "uUseNormalMap")
+            uUsePbrMap = GLES20.glGetUniformLocation(programId, "uUsePbrMap")
             uBaseColor = GLES20.glGetUniformLocation(programId, "uBaseColor")
             uAlbedoTex = GLES20.glGetUniformLocation(programId, "uAlbedoTex")
             uNormalTex = GLES20.glGetUniformLocation(programId, "uNormalTex")
+            uPbrTex = GLES20.glGetUniformLocation(programId, "uPbrTex")
             uSpecularStrength = GLES20.glGetUniformLocation(programId, "uSpecularStrength")
             uShininess = GLES20.glGetUniformLocation(programId, "uShininess")
             uAlpha = GLES20.glGetUniformLocation(programId, "uAlpha")
@@ -340,21 +345,23 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                 GLES20.glUniformMatrix4fv(uMvp, 1, false, mvpMatrix, 0)
                 GLES20.glUniform1f(uAlpha, inst.alpha)
 
-                // 1. Textured & Normal-Mapped Front Face (+Z)
+                // 1. Textured, Normal-Mapped & PBR Metallic/Roughness Front Face (+Z)
                 drawTexturedMesh(
                     mesh = chassis.frontCap,
                     albedoTex = assets.frontAlbedoTex,
                     normalTex = assets.frontNormalTex,
+                    pbrTex = assets.frontPbrTex,
                     specular = assets.specularStrength,
                     shininess = assets.shininess,
                     normalSign = 1f
                 )
 
-                // 2. Textured & Normal-Mapped Back Face (-Z)
+                // 2. Textured, Normal-Mapped & PBR Metallic/Roughness Back Face (-Z)
                 drawTexturedMesh(
                     mesh = chassis.backCap,
                     albedoTex = assets.backAlbedoTex,
                     normalTex = assets.backNormalTex,
+                    pbrTex = assets.backPbrTex,
                     specular = (assets.specularStrength * 0.90f).coerceAtLeast(0.24f),
                     shininess = (assets.shininess * 0.90f).coerceAtLeast(18f),
                     normalSign = -1f
@@ -385,11 +392,26 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                     )
                 }
 
-                // 6. Optional Real 3D .obj EMV Smart Chip (Cards only, when pass.hasChip == true)
+                // 6. Optional Real 3D .obj EMV Smart Chip (dynamically anchored to detected EMV chip box!)
                 if (inst.pass.assetType == AssetType.CARD && inst.pass.hasChip) {
                     chipMeshBuf?.let { chip ->
-                        val chipX = if (inst.pass.formFactorIndex == 3) -chassis.halfW * 0.50f else -chassis.halfW * 0.65f
-                        val chipY = if (inst.pass.formFactorIndex == 3) chassis.halfH * 0.12f else chassis.halfH * 0.14f
+                        val chipAnchor = inst.pass.frontAnchors.firstOrNull { it.kind == AnchorKind.EMV_CHIP }
+                        val chipX = if (chipAnchor != null && inst.pass.formFactorIndex != 3) {
+                            (((chipAnchor.normX + chipAnchor.normW * 0.5f) * 2f - 1f) * chassis.halfW)
+                                .coerceIn(-chassis.halfW * 0.78f, -chassis.halfW * 0.22f)
+                        } else if (inst.pass.formFactorIndex == 3) {
+                            -chassis.halfW * 0.50f
+                        } else {
+                            -chassis.halfW * 0.65f
+                        }
+                        val chipY = if (chipAnchor != null && inst.pass.formFactorIndex != 3) {
+                            ((1f - (chipAnchor.normY + chipAnchor.normH * 0.5f) * 2f) * chassis.halfH)
+                                .coerceIn(-chassis.halfH * 0.25f, chassis.halfH * 0.42f)
+                        } else if (inst.pass.formFactorIndex == 3) {
+                            chassis.halfH * 0.12f
+                        } else {
+                            chassis.halfH * 0.14f
+                        }
                         val chipModel = FloatArray(16)
                         val chipTemp = FloatArray(16)
                         val chipMvp = FloatArray(16)
@@ -402,8 +424,9 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                             mesh = chip,
                             albedoTex = chipAlbedoTex,
                             normalTex = chipNormalTex,
-                            specular = 0.95f,
-                            shininess = 96f,
+                            pbrTex = 0,
+                            specular = 0.96f,
+                            shininess = 104f,
                             normalSign = 1f
                         )
                         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMatrix, 0)
@@ -490,6 +513,10 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                 append((pass.symbolScale * 100f).toInt()).append('|')
                 append(pass.notes).append('|').append(pass.backNotes).append('|')
                 append(pass.dbRibbonStyle).append('|').append(pass.dbIssuerPlacement).append('|').append(pass.dbSymbolStyle).append('|')
+                append(pass.frontArtworkPath).append('|').append(pass.backArtworkPath).append('|')
+                append(pass.useInpaintedArtwork).append('|').append(pass.detectedNetwork).append('|')
+                append(pass.frontTextBlocks.hashCode()).append('|').append(pass.backTextBlocks.hashCode()).append('|')
+                append(pass.frontAnchors.hashCode()).append('|').append(pass.backAnchors.hashCode()).append('|')
                 append(pass.fields.hashCode()).append('|').append(pass.category.name).append('|').append(isArmed)
             }
             val existing = passCache[pass.id]
@@ -506,12 +533,16 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             val bundle = Card3DTextureGenerator.generateCardTextures(appContext, pass, isArmed)
             val fAlb = uploadTexture(bundle.frontAlbedo)
             val fNrm = uploadTexture(bundle.frontNormal)
+            val fPbr = uploadTexture(bundle.frontPbr)
             val bAlb = uploadTexture(bundle.backAlbedo)
             val bNrm = uploadTexture(bundle.backNormal)
+            val bPbr = uploadTexture(bundle.backPbr)
             bundle.frontAlbedo.recycle()
             bundle.frontNormal.recycle()
+            bundle.frontPbr.recycle()
             bundle.backAlbedo.recycle()
             bundle.backNormal.recycle()
+            bundle.backPbr.recycle()
 
             // Refined tactile low-profile 3D polygonal meshes for ALL words, numbers & freehand drawings!
             val frontTextMesh = Card3DMeshAssets.buildExtrudedMaskMesh(
@@ -582,9 +613,17 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             } else Pair(null, null)
 
             val frontQr = if (hasFront2D) {
-                val (qx, qy, qSize) = if (pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
+                val qrAnchor = if (pass.useInpaintedArtwork) {
+                    pass.frontAnchors.firstOrNull { it.kind == AnchorKind.BARCODE_2D }
+                } else null
+                val (qx, qy, qSize) = if (qrAnchor != null && pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
+                    val cx = ((qrAnchor.normX + qrAnchor.normW * 0.5f) * 2f - 1f) * hw
+                    val cy = (1f - (qrAnchor.normY + qrAnchor.normH * 0.5f) * 2f) * hh
+                    val sz = (minOf(qrAnchor.normW * hw * 2f, qrAnchor.normH * hh * 2f) * 0.92f)
+                        .coerceIn(minOf(hw, hh) * 0.28f, minOf(hw, hh) * 0.72f)
+                    Triple(cx, cy, sz)
+                } else if (pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
                     if (pass.barcodeType == BarcodeType.DATA_MATRIX) {
-                        // Crisp compact square Data Matrix positioned cleanly at right-middle clear of top-right emblem
                         Triple(hw * 0.72f, hh * 0.04f, minOf(hw, hh) * 0.42f)
                     } else {
                         Triple(hw * 0.65f, hh * 0.08f, minOf(hw, hh) * 0.56f)
@@ -603,7 +642,17 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             } else null
 
             val backQr = if (hasBack2D) {
-                val (qx, qy, qSize) = if (pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
+                val qrAnchor = if (pass.useInpaintedArtwork) {
+                    pass.backAnchors.firstOrNull { it.kind == AnchorKind.BARCODE_2D }
+                } else null
+                val (qx, qy, qSize) = if (qrAnchor != null && pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
+                    // Back cap X is mirrored relative to viewer facing -Z
+                    val cx = (1f - (qrAnchor.normX + qrAnchor.normW * 0.5f) * 2f) * hw
+                    val cy = (1f - (qrAnchor.normY + qrAnchor.normH * 0.5f) * 2f) * hh
+                    val sz = (minOf(qrAnchor.normW * hw * 2f, qrAnchor.normH * hh * 2f) * 0.92f)
+                        .coerceIn(minOf(hw, hh) * 0.28f, minOf(hw, hh) * 0.72f)
+                    Triple(cx, cy, sz)
+                } else if (pass.assetType == AssetType.CARD && pass.formFactorIndex != 3) {
                     Triple(-hw * 0.60f, -hh * 0.16f, minOf(hw, hh) * 0.60f)
                 } else {
                     Triple(0f, -hh * 0.24f, minOf(hw, hh) * 0.56f)
@@ -620,8 +669,10 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                 signature = sig,
                 frontAlbedoTex = fAlb,
                 frontNormalTex = fNrm,
+                frontPbrTex = fPbr,
                 backAlbedoTex = bAlb,
                 backNormalTex = bNrm,
+                backPbrTex = bPbr,
                 primaryColor = bundle.primaryColor,
                 secondaryColor = bundle.secondaryColor,
                 accentColor = bundle.accentColor,
@@ -654,12 +705,14 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             mesh: GpuMesh,
             albedoTex: Int,
             normalTex: Int,
+            pbrTex: Int,
             specular: Float,
             shininess: Float,
             normalSign: Float
         ) {
             GLES20.glUniform1i(uUseTexture, 1)
             GLES20.glUniform1i(uUseNormalMap, 1)
+            GLES20.glUniform1i(uUsePbrMap, if (pbrTex != 0) 1 else 0)
             GLES20.glUniform1f(uSpecularStrength, specular)
             GLES20.glUniform1f(uShininess, shininess)
             GLES20.glUniform1f(uFaceNormalSign, normalSign)
@@ -672,6 +725,12 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, normalTex)
             GLES20.glUniform1i(uNormalTex, 1)
 
+            if (pbrTex != 0) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pbrTex)
+                GLES20.glUniform1i(uPbrTex, 2)
+            }
+
             bindAndDraw(mesh)
         }
 
@@ -683,6 +742,7 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
         ) {
             GLES20.glUniform1i(uUseTexture, 0)
             GLES20.glUniform1i(uUseNormalMap, 0)
+            GLES20.glUniform1i(uUsePbrMap, 0)
             GLES20.glUniform3f(uBaseColor, rgb[0], rgb[1], rgb[2])
             GLES20.glUniform1f(uSpecularStrength, specular)
             GLES20.glUniform1f(uShininess, shininess)
@@ -799,8 +859,10 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
         val signature: String,
         val frontAlbedoTex: Int,
         val frontNormalTex: Int,
+        val frontPbrTex: Int,
         val backAlbedoTex: Int,
         val backNormalTex: Int,
+        val backPbrTex: Int,
         val primaryColor: FloatArray,
         val secondaryColor: FloatArray,
         val accentColor: FloatArray,
@@ -821,8 +883,15 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
     ) {
         fun release() {
             GLES20.glDeleteTextures(
-                4,
-                intArrayOf(frontAlbedoTex, frontNormalTex, backAlbedoTex, backNormalTex),
+                6,
+                intArrayOf(
+                    frontAlbedoTex,
+                    frontNormalTex,
+                    frontPbrTex,
+                    backAlbedoTex,
+                    backNormalTex,
+                    backPbrTex
+                ),
                 0
             )
         }
@@ -860,9 +929,11 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
 
             uniform int uUseTexture;
             uniform int uUseNormalMap;
+            uniform int uUsePbrMap;
             uniform vec3 uBaseColor;
             uniform sampler2D uAlbedoTex;
             uniform sampler2D uNormalTex;
+            uniform sampler2D uPbrTex;
             uniform float uSpecularStrength;
             uniform float uShininess;
             uniform float uAlpha;
@@ -887,6 +958,7 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
                 }
 
                 vec3 V = normalize(uCameraPos - vWorldPos);
+                float NdotV = max(dot(N, V), 0.0);
 
                 vec3 L1 = normalize(vec3(-0.45, 0.72, 1.15));
                 vec3 L2 = normalize(vec3(0.85, -0.35, 0.65));
@@ -898,18 +970,44 @@ class Card3DTextureView(context: Context) : TextureView(context), TextureView.Su
 
                 vec3 H1 = normalize(L1 + V);
                 vec3 H2 = normalize(L2 + V);
-                float spec1 = pow(max(dot(N, H1), 0.0), uShininess);
-                float spec2 = pow(max(dot(N, H2), 0.0), uShininess * 0.75);
 
-                float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+                if (uUsePbrMap == 1) {
+                    vec2 pbr = texture2D(uPbrTex, vUv).rg;
+                    float metallic = clamp(pbr.r, 0.0, 1.0);
+                    float roughness = clamp(pbr.g, 0.08, 0.96);
 
-                vec3 ambient = albedo * 0.44;
-                vec3 diffuse = albedo * (diff1 * 0.66 + diff2 * 0.22 + diff3 * 0.14);
-                vec3 specular = (vec3(1.0, 0.99, 0.96) * spec1 * 0.85 + vec3(0.82, 0.92, 1.0) * spec2 * 0.30) * uSpecularStrength;
-                vec3 rim = vec3(0.95, 0.98, 1.0) * fresnel * (0.14 + uSpecularStrength * 0.24);
+                    // Physically-based Metallic/Roughness Fresnel & Microfacet Specular
+                    vec3 F0 = mix(vec3(0.04), max(albedo, vec3(0.55)), metallic);
+                    float schlick = pow(1.0 - NdotV, 4.0);
+                    vec3 F = F0 + (vec3(1.0) - F0) * schlick;
 
-                vec3 finalRgb = clamp(ambient + diffuse + specular + rim, 0.0, 1.0);
-                gl_FragColor = vec4(finalRgb, uAlpha);
+                    float specExp = mix(124.0, 12.0, roughness * roughness);
+                    float spec1 = pow(max(dot(N, H1), 0.0), specExp);
+                    float spec2 = pow(max(dot(N, H2), 0.0), specExp * 0.72);
+                    float specBoost = (1.0 - roughness * 0.78) * (0.45 + metallic * 0.95);
+
+                    float kd = mix(1.0, 0.36, metallic);
+                    vec3 ambient = albedo * (0.42 + metallic * 0.10);
+                    vec3 diffuse = albedo * kd * (diff1 * 0.64 + diff2 * 0.22 + diff3 * 0.14);
+                    vec3 specTint = mix(vec3(1.0, 0.99, 0.96), F0 * 1.15, metallic);
+                    vec3 specular = (specTint * spec1 * 0.92 + vec3(0.82, 0.92, 1.0) * spec2 * 0.34) * specBoost;
+                    vec3 rim = F * (0.16 + metallic * 0.38);
+
+                    vec3 finalRgb = clamp(ambient + diffuse + specular + rim, 0.0, 1.0);
+                    gl_FragColor = vec4(finalRgb, uAlpha);
+                } else {
+                    float spec1 = pow(max(dot(N, H1), 0.0), uShininess);
+                    float spec2 = pow(max(dot(N, H2), 0.0), uShininess * 0.75);
+                    float fresnel = pow(1.0 - NdotV, 3.0);
+
+                    vec3 ambient = albedo * 0.44;
+                    vec3 diffuse = albedo * (diff1 * 0.66 + diff2 * 0.22 + diff3 * 0.14);
+                    vec3 specular = (vec3(1.0, 0.99, 0.96) * spec1 * 0.85 + vec3(0.82, 0.92, 1.0) * spec2 * 0.30) * uSpecularStrength;
+                    vec3 rim = vec3(0.95, 0.98, 1.0) * fresnel * (0.14 + uSpecularStrength * 0.24);
+
+                    vec3 finalRgb = clamp(ambient + diffuse + specular + rim, 0.0, 1.0);
+                    gl_FragColor = vec4(finalRgb, uAlpha);
+                }
             }
         """
     }

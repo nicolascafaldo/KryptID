@@ -22,6 +22,7 @@ import com.example.data.model.PassCategory
 import com.example.data.model.PatternMotif
 import com.example.data.model.WalletPass
 import com.example.util.BarcodeEngine
+import com.example.util.CardInpaintingEngine
 import com.example.util.CardSymbolExtractor
 import com.example.util.DecodedSymbolGlyph
 import com.example.util.FreehandCodec
@@ -34,8 +35,10 @@ import kotlin.math.sqrt
 data class Card3DTextureBundle(
     val frontAlbedo: Bitmap,
     val frontNormal: Bitmap,
+    val frontPbr: Bitmap,
     val backAlbedo: Bitmap,
     val backNormal: Bitmap,
+    val backPbr: Bitmap,
     val frontTextMask: Bitmap,
     val backTextMask: Bitmap,
     val frontFreehandPrimaryMask: Bitmap?,
@@ -102,7 +105,7 @@ object Card3DTextureGenerator {
 
         val embossedNumber = resolveCardNumber(pass)
 
-        // --- FRONT ALBEDO + 1024 NORMAL + HIGH-RES RAISED 3D TEXT MASK ---
+        // --- FRONT ALBEDO + 1024 NORMAL + 512 PBR METALLIC/ROUGHNESS + 3D TEXT MASK ---
         val frontAlbedo = createBitmap(ALBEDO_POT, ALBEDO_POT)
         val frontHeight = createBitmap(NORMAL_POT, NORMAL_POT)
         val frontTextMask = createBitmap(maskW, maskH)
@@ -114,31 +117,56 @@ object Card3DTextureGenerator {
             scale(maskW / texW, maskH / texH)
         }
 
-        renderFrontFace(
-            albedoCanvas = frontAlbedoCanvas,
-            heightCanvas = frontHeightCanvas,
-            maskCanvas = frontMaskCanvas,
-            w = texW,
-            h = texH,
-            pass = pass,
-            borderStyle = styleSpec.borderStyle,
-            isArmed = isArmed,
-            primary = primary,
-            secondary = secondary,
-            accent = accent,
-            ink = ink,
-            badgeBg = badgeBg,
-            badgeText = badgeText,
-            seamInk = seamInk,
-            isBright = isBright,
-            embossedNumber = embossedNumber,
-            fonts = fonts
-        )
+        val frontArtworkBmp = if (pass.assetType == AssetType.CARD && pass.useInpaintedArtwork && pass.frontArtworkPath.isNotBlank()) {
+            CardInpaintingEngine.loadArtworkBitmap(pass.frontArtworkPath)
+        } else null
+
+        val frontPbr: Bitmap
+        if (frontArtworkBmp != null) {
+            frontPbr = createBitmap(512, 512)
+            Card3DLayeredPbrRenderer.renderInpaintedLayeredFace(
+                albedoCanvas = frontAlbedoCanvas,
+                heightCanvas = frontHeightCanvas,
+                maskCanvas = frontMaskCanvas,
+                pbrBitmap = frontPbr,
+                artworkBitmap = frontArtworkBmp,
+                w = texW,
+                h = texH,
+                pass = pass,
+                isFront = true,
+                displayTf = fonts.resolve(pass.fontStyle),
+                monoTf = fonts.resolveSecondary(pass.fontStyle),
+                isArmed = isArmed
+            )
+            frontArtworkBmp.recycle()
+        } else {
+            renderFrontFace(
+                albedoCanvas = frontAlbedoCanvas,
+                heightCanvas = frontHeightCanvas,
+                maskCanvas = frontMaskCanvas,
+                w = texW,
+                h = texH,
+                pass = pass,
+                borderStyle = styleSpec.borderStyle,
+                isArmed = isArmed,
+                primary = primary,
+                secondary = secondary,
+                accent = accent,
+                ink = ink,
+                badgeBg = badgeBg,
+                badgeText = badgeText,
+                seamInk = seamInk,
+                isBright = isBright,
+                embossedNumber = embossedNumber,
+                fonts = fonts
+            )
+            frontPbr = Card3DLayeredPbrRenderer.buildProceduralPbrMap(pass, frontHeight, frontTextMask, isFront = true)
+        }
         clipMaskToSafeSilhouette(frontTextMask, pass.assetType, pass.formFactorIndex)
-        val frontNormal = heightToNormalMap(frontHeight, strength = 2.0f)
+        val frontNormal = heightToNormalMap(frontHeight, strength = if (frontArtworkBmp != null) 2.2f else 2.0f)
         frontHeight.recycle()
 
-        // --- BACK ALBEDO + 1024 NORMAL + HIGH-RES RAISED 3D TEXT MASK ---
+        // --- BACK ALBEDO + 1024 NORMAL + 512 PBR METALLIC/ROUGHNESS + 3D TEXT MASK ---
         val backAlbedo = createBitmap(ALBEDO_POT, ALBEDO_POT)
         val backHeight = createBitmap(NORMAL_POT, NORMAL_POT)
         val backTextMask = createBitmap(maskW, maskH)
@@ -150,27 +178,52 @@ object Card3DTextureGenerator {
             scale(maskW / texW, maskH / texH)
         }
 
-        renderBackFace(
-            albedoCanvas = backAlbedoCanvas,
-            heightCanvas = backHeightCanvas,
-            maskCanvas = backMaskCanvas,
-            w = texW,
-            h = texH,
-            pass = pass,
-            borderStyle = styleSpec.borderStyle,
-            primary = primary,
-            secondary = secondary,
-            accent = accent,
-            ink = ink,
-            badgeBg = badgeBg,
-            badgeText = badgeText,
-            seamInk = seamInk,
-            isBright = isBright,
-            embossedNumber = embossedNumber,
-            fonts = fonts
-        )
+        val backArtworkBmp = if (pass.assetType == AssetType.CARD && pass.useInpaintedArtwork && pass.backArtworkPath.isNotBlank()) {
+            CardInpaintingEngine.loadArtworkBitmap(pass.backArtworkPath)
+        } else null
+
+        val backPbr: Bitmap
+        if (backArtworkBmp != null) {
+            backPbr = createBitmap(512, 512)
+            Card3DLayeredPbrRenderer.renderInpaintedLayeredFace(
+                albedoCanvas = backAlbedoCanvas,
+                heightCanvas = backHeightCanvas,
+                maskCanvas = backMaskCanvas,
+                pbrBitmap = backPbr,
+                artworkBitmap = backArtworkBmp,
+                w = texW,
+                h = texH,
+                pass = pass,
+                isFront = false,
+                displayTf = fonts.resolve(pass.fontStyle),
+                monoTf = fonts.resolveSecondary(pass.fontStyle),
+                isArmed = false
+            )
+            backArtworkBmp.recycle()
+        } else {
+            renderBackFace(
+                albedoCanvas = backAlbedoCanvas,
+                heightCanvas = backHeightCanvas,
+                maskCanvas = backMaskCanvas,
+                w = texW,
+                h = texH,
+                pass = pass,
+                borderStyle = styleSpec.borderStyle,
+                primary = primary,
+                secondary = secondary,
+                accent = accent,
+                ink = ink,
+                badgeBg = badgeBg,
+                badgeText = badgeText,
+                seamInk = seamInk,
+                isBright = isBright,
+                embossedNumber = embossedNumber,
+                fonts = fonts
+            )
+            backPbr = Card3DLayeredPbrRenderer.buildProceduralPbrMap(pass, backHeight, backTextMask, isFront = false)
+        }
         clipMaskToSafeSilhouette(backTextMask, pass.assetType, pass.formFactorIndex)
-        val backNormal = heightToNormalMap(backHeight, strength = 1.9f)
+        val backNormal = heightToNormalMap(backHeight, strength = if (backArtworkBmp != null) 2.1f else 1.9f)
         backHeight.recycle()
 
         // --- FREEHAND 3D EXTRUSION MASKS (FRONT & BACK) ---
@@ -202,8 +255,10 @@ object Card3DTextureGenerator {
         return Card3DTextureBundle(
             frontAlbedo = frontAlbedo,
             frontNormal = frontNormal,
+            frontPbr = frontPbr,
             backAlbedo = backAlbedo,
             backNormal = backNormal,
+            backPbr = backPbr,
             frontTextMask = frontTextMask,
             backTextMask = backTextMask,
             frontFreehandPrimaryMask = fFreePrim,

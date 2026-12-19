@@ -79,8 +79,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AssetDesignCatalog
 import com.example.data.model.AssetType
 import com.example.data.model.BarcodeType
+import com.example.data.model.CardAnchorBox
 import com.example.data.model.CardColorLayout
 import com.example.data.model.CardFontStyle
+import com.example.data.model.CardTextPlacement
 import com.example.data.model.HoloSkinStyle
 import com.example.data.model.PassCategory
 import com.example.data.model.PatternMotif
@@ -122,11 +124,12 @@ fun AddPassAndScannerOverlay(
     onSavePass: (WalletPass) -> Unit,
     onCloneCardFromFrontAndBack: (Bitmap, Bitmap?, (ClonedCardData?) -> Unit) -> Unit,
     @Suppress("UNUSED_PARAMETER") onCloneCardFromFrontAndBackUris: (Uri, Uri?, (ClonedCardData?) -> Unit) -> Unit,
-    onImportPassFile: (Uri) -> Unit
+    onImportPassFile: (Uri) -> Unit,
+    onCloneCardFromFrontAndBackFrames: ((List<Bitmap>, List<Bitmap>, (ClonedCardData?) -> Unit) -> Unit)? = null
 ) {
     var step by remember { mutableStateOf(AddCardStep.CAPTURE_FRONT) }
-    var frontBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var backBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var frontFrames by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var backFrames by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var scanSummary by remember { mutableStateOf<String?>(null) }
 
     // Extracted / Editable Real Card Info
@@ -173,11 +176,25 @@ fun AddPassAndScannerOverlay(
     var dbIssuerPlacement by remember { mutableStateOf("") }
     var dbSymbolStyle by remember { mutableStateOf("") }
 
+    // 4-Stage CV / LiteRT / Layered PBR Pipeline Data
+    var frontArtworkPath by remember { mutableStateOf("") }
+    var backArtworkPath by remember { mutableStateOf("") }
+    var frontTextBlocks by remember { mutableStateOf<List<CardTextPlacement>>(emptyList()) }
+    var backTextBlocks by remember { mutableStateOf<List<CardTextPlacement>>(emptyList()) }
+    var frontAnchors by remember { mutableStateOf<List<CardAnchorBox>>(emptyList()) }
+    var backAnchors by remember { mutableStateOf<List<CardAnchorBox>>(emptyList()) }
+    var detectedNetwork by remember { mutableStateOf("") }
+    var useInpaintedArtwork by remember { mutableStateOf(true) }
+
+    fun recycleBitmapList(list: List<Bitmap>) {
+        list.forEach { runCatching { if (!it.isRecycled) it.recycle() } }
+    }
+
     fun recycleBitmaps() {
-        frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
-        backBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
-        frontBitmap = null
-        backBitmap = null
+        recycleBitmapList(frontFrames)
+        recycleBitmapList(backFrames)
+        frontFrames = emptyList()
+        backFrames = emptyList()
     }
 
     DisposableEffect(Unit) {
@@ -244,18 +261,32 @@ fun AddPassAndScannerOverlay(
         dbRibbonStyle = cloned.dbRibbonStyle
         dbIssuerPlacement = cloned.dbIssuerPlacement
         dbSymbolStyle = cloned.dbSymbolStyle
+        frontArtworkPath = cloned.frontArtworkPath
+        backArtworkPath = cloned.backArtworkPath
+        frontTextBlocks = cloned.frontTextBlocks
+        backTextBlocks = cloned.backTextBlocks
+        frontAnchors = cloned.frontAnchors
+        backAnchors = cloned.backAnchors
+        detectedNetwork = cloned.detectedNetwork
+        useInpaintedArtwork = cloned.useInpaintedArtwork && cloned.frontArtworkPath.isNotBlank()
         scanSummary = cloned.summaryMessage
     }
 
-    fun startAnalysis(front: Bitmap, back: Bitmap?) {
+    fun startAnalysis(fronts: List<Bitmap>, backs: List<Bitmap>) {
+        if (fronts.isEmpty()) return
         step = AddCardStep.ANALYZING
-        onCloneCardFromFrontAndBack(front, back) { cloned ->
+        val callback: (ClonedCardData?) -> Unit = { cloned ->
             if (cloned != null) {
                 applyClonedData(cloned)
             } else {
                 scanSummary = "No text or barcode detected — you can enter card details manually."
             }
             step = AddCardStep.PREVIEW_3D
+        }
+        if (onCloneCardFromFrontAndBackFrames != null) {
+            onCloneCardFromFrontAndBackFrames(fronts, backs, callback)
+        } else {
+            onCloneCardFromFrontAndBack(fronts.first(), backs.firstOrNull(), callback)
         }
     }
 
@@ -309,7 +340,15 @@ fun AddPassAndScannerOverlay(
             dbMatchedBrand = dbMatchedBrand,
             dbRibbonStyle = dbRibbonStyle,
             dbIssuerPlacement = dbIssuerPlacement,
-            dbSymbolStyle = dbSymbolStyle
+            dbSymbolStyle = dbSymbolStyle,
+            frontArtworkPath = frontArtworkPath,
+            backArtworkPath = backArtworkPath,
+            frontTextBlocks = frontTextBlocks,
+            backTextBlocks = backTextBlocks,
+            frontAnchors = frontAnchors,
+            backAnchors = backAnchors,
+            detectedNetwork = detectedNetwork,
+            useInpaintedArtwork = useInpaintedArtwork && frontArtworkPath.isNotBlank()
         )
     }
 
@@ -320,8 +359,8 @@ fun AddPassAndScannerOverlay(
                 onClose()
             }
             AddCardStep.CAPTURE_BACK -> {
-                frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
-                frontBitmap = null
+                recycleBitmapList(frontFrames)
+                frontFrames = emptyList()
                 step = AddCardStep.CAPTURE_FRONT
             }
             AddCardStep.ANALYZING -> Unit
@@ -338,8 +377,13 @@ fun AddPassAndScannerOverlay(
             CardCaptureCameraStage(
                 isCapturingBack = false,
                 onCapturedBitmap = { bmp ->
-                    frontBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
-                    frontBitmap = bmp
+                    recycleBitmapList(frontFrames)
+                    frontFrames = listOf(bmp)
+                    step = AddCardStep.CAPTURE_BACK
+                },
+                onCapturedFrames = { frames ->
+                    recycleBitmapList(frontFrames)
+                    frontFrames = frames
                     step = AddCardStep.CAPTURE_BACK
                 },
                 onSkipBack = {},
@@ -362,19 +406,26 @@ fun AddPassAndScannerOverlay(
             CardCaptureCameraStage(
                 isCapturingBack = true,
                 onCapturedBitmap = { bmp ->
-                    backBitmap?.let { runCatching { if (!it.isRecycled) it.recycle() } }
-                    backBitmap = bmp
-                    val front = frontBitmap
-                    if (front != null) {
-                        startAnalysis(front, bmp)
+                    recycleBitmapList(backFrames)
+                    backFrames = listOf(bmp)
+                    if (frontFrames.isNotEmpty()) {
+                        startAnalysis(frontFrames, listOf(bmp))
+                    } else {
+                        step = AddCardStep.CAPTURE_FRONT
+                    }
+                },
+                onCapturedFrames = { frames ->
+                    recycleBitmapList(backFrames)
+                    backFrames = frames
+                    if (frontFrames.isNotEmpty()) {
+                        startAnalysis(frontFrames, frames)
                     } else {
                         step = AddCardStep.CAPTURE_FRONT
                     }
                 },
                 onSkipBack = {
-                    val front = frontBitmap
-                    if (front != null) {
-                        startAnalysis(front, null)
+                    if (frontFrames.isNotEmpty()) {
+                        startAnalysis(frontFrames, emptyList())
                     } else {
                         step = AddCardStep.CAPTURE_FRONT
                     }
@@ -416,13 +467,13 @@ fun AddPassAndScannerOverlay(
                         modifier = Modifier.size(52.dp)
                     )
                     Text(
-                        text = "BUILDING 3D CARD MODEL",
+                        text = "BUILDING 3D PBR CARD MODEL",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Reading card info, QR/barcodes, colors, flat symbol placement & matching across 100 styles offline...",
+                        text = "Unwarping geometry, locating text/chip/logos with ML Kit & EfficientDet, inpainting clean artwork with MI-GAN & baking PBR maps offline...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -502,6 +553,9 @@ fun AddPassAndScannerOverlay(
                 extractedSymbolLabel = extractedSymbolLabel,
                 useCustomSymbol = useCustomSymbol,
                 onUseCustomSymbolChange = { useCustomSymbol = it },
+                hasInpaintedArtwork = frontArtworkPath.isNotBlank(),
+                useInpaintedArtwork = useInpaintedArtwork,
+                onUseInpaintedArtworkChange = { useInpaintedArtwork = it },
                 onBackToPreview = { step = AddCardStep.PREVIEW_3D },
                 onSave = {
                     onSavePass(buildCurrentPass())
@@ -773,6 +827,9 @@ private fun CardReviewAndEditStep(
     extractedSymbolLabel: String,
     useCustomSymbol: Boolean,
     onUseCustomSymbolChange: (Boolean) -> Unit,
+    hasInpaintedArtwork: Boolean = false,
+    useInpaintedArtwork: Boolean = false,
+    onUseInpaintedArtworkChange: (Boolean) -> Unit = {},
     onBackToPreview: () -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit
@@ -1162,6 +1219,15 @@ private fun CardReviewAndEditStep(
                                 .padding(horizontal = 16.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (hasInpaintedArtwork) {
+                                FeatureToggleRow(
+                                    label = "Scanned Card Artwork (MI-GAN)",
+                                    subtitle = "Use exact inpainted card background with layered PBR text & decals",
+                                    checked = useInpaintedArtwork,
+                                    onCheckedChange = onUseInpaintedArtworkChange,
+                                    tag = "toggle_inpainted_artwork"
+                                )
+                            }
                             if (extractedSymbolData.isNotBlank()) {
                                 FeatureToggleRow(
                                     label = "Show Flat Card Symbol",

@@ -383,8 +383,10 @@ object CardOcrEngine {
             if (agreementCount == 1) {
                 val solo = candidates.first()
                 val hasStrongContent = solo.text.count { it.isLetterOrDigit() } >= 4
+                if (nonEmptyPasses.size >= 2 && solo.confidence < 0.74f && !hasStrongContent) continue
+                if (nonEmptyPasses.size >= 2 && solo.confidence < 0.62f) continue
                 if (solo.confidence < 0.56f && !hasStrongContent) continue
-                if (solo.confidence < 0.42f) continue
+                if (solo.confidence < 0.44f) continue
             }
 
             val chosenText = voteBestLineText(candidates)
@@ -507,11 +509,12 @@ object CardOcrEngine {
             .replace('\u2014', '-')
             .replace('\u2018', '\'')
             .replace('\u2019', '\'')
+            .replace(Regex("""[|~`^\\]+"""), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (raw.isEmpty()) return line.copy(text = "")
 
-        val tokens = raw.split(" ")
+        val tokens = raw.split(" ").filter { it.isNotBlank() }
         val numericGroupCount = tokens.count { tok ->
             val clean = tok.filter { it.isLetterOrDigit() }
             clean.length in 3..6 && isMostlyNumericToken(clean)
@@ -536,7 +539,24 @@ object CardOcrEngine {
             }
         }
 
-        val cleaned = correctedTokens.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+        // Strip isolated single-letter graphic-edge flecks at start/end (e.g. "I HUDSON VALLEY" or "VALLEY r")
+        val prunedTokens = correctedTokens.toMutableList()
+        while (prunedTokens.size >= 2) {
+            val first = prunedTokens.first()
+            if (first.length == 1 && first[0].isLetter() && first.uppercase() !in setOf("A", "I")) {
+                prunedTokens.removeAt(0)
+            } else break
+        }
+        while (prunedTokens.size >= 2) {
+            val last = prunedTokens.last()
+            if (last.length == 1 && last[0].isLetter() && last.uppercase() !in setOf("A", "X")) {
+                prunedTokens.removeAt(prunedTokens.lastIndex)
+            } else break
+        }
+
+        var cleaned = prunedTokens.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+        // Repair OCR-clipped leading parenthesis on US phone numbers: "518) 426-1000" -> "(518) 426-1000"
+        cleaned = cleaned.replace(Regex("""(?<!\()\b(\d{3})\)\s*(\d{3}[-\s.]\d{4})\b"""), "($1) $2")
         return line.copy(text = cleaned)
     }
 
@@ -570,15 +590,37 @@ object CardOcrEngine {
     }
 
     private val GRAPHIC_HOOK_PREFIX_REGEX = Regex("""^[LI|]([A-Z][a-z]{2,}.*)$""")
+    private val UPPER_HOOK_PREFIX_REGEX = Regex("""^[LI|]([BCDFGHJKLMNPQRSTVWXYZ][A-Z]{3,})$""")
+
+    private val VALID_SHORT_UPPER_ACRONYMS = setOf(
+        "AAA", "AARP", "ACM", "ADA", "ADP", "AMEX", "ATM", "AWS", "BBC", "BMW", "BJs", "BJS",
+        "CBS", "CDC", "CDP", "CEO", "CITI", "CNN", "CPA", "CPR", "CVS", "DJS", "DMV", "DOB",
+        "DOD", "DOT", "DR", "EBT", "EMV", "EMT", "EPA", "EXP", "FAA", "FBI", "FCC", "FDIC",
+        "FHA", "FSA", "GMC", "GRP", "HBO", "HMO", "HR", "HSA", "IBM", "ICN", "ICU", "ID",
+        "IRS", "ISS", "JCB", "JFK", "JR", "KFC", "LAX", "LLC", "LLP", "LP", "MD", "MIT",
+        "MLB", "MLS", "MVA", "NBA", "NBC", "NFL", "NFC", "NHL", "NIH", "NRA", "NYC", "NYS",
+        "PCN", "PIN", "PO", "PPO", "PRO", "QR", "REI", "RFID", "RN", "RX", "RXBIN", "SEC",
+        "SEX", "SFO", "SSN", "SR", "SVC", "TDD", "TEL", "TSA", "TTY", "UBS", "UCLA", "UK",
+        "UPS", "US", "USA", "USAA", "USDA", "USPS", "VA", "VIP", "VISA", "VSP", "WIC", "YMCA"
+    )
 
     /**
      * Fixes stray single OCR digit-for-letter slips INSIDE alphabetic words (e.g. "W0RLD" -> "WORLD",
      * "M1KE" -> "MIKE", "REWARD5" -> "REWARDS") and strips stray leading graphic-swoosh hooks touching
-     * Title-Case words (e.g. "LHudson" -> "Hudson") while NEVER touching real numbers or ALL-CAPS acronyms.
+     * words (e.g. "LHudson" -> "Hudson", "LHUDSON" -> "HUDSON") while preserving real L-words & acronyms.
      */
     fun fixAlphabeticWordToken(token: String): String {
         val hookMatch = GRAPHIC_HOOK_PREFIX_REGEX.matchEntire(token)
-        val dehooked = if (hookMatch != null) hookMatch.groupValues[1] else token
+        val upperHookMatch = if (hookMatch == null) UPPER_HOOK_PREFIX_REGEX.matchEntire(token) else null
+        val dehooked = when {
+            hookMatch != null -> hookMatch.groupValues[1]
+            upperHookMatch != null && !token.startsWith("LL") && !token.startsWith("IN") &&
+                !token.startsWith("IS") && !token.startsWith("IM") && !token.startsWith("IL") &&
+                !token.startsWith("IR") && !token.startsWith("IC") && !token.startsWith("ID") &&
+                !token.startsWith("IG") && !token.startsWith("IT") && !token.startsWith("IV") ->
+                upperHookMatch.groupValues[1]
+            else -> token
+        }
 
         val clean = dehooked.filter { it.isLetterOrDigit() }
         if (clean.length < 4) return dehooked
@@ -607,6 +649,61 @@ object CardOcrEngine {
         return String(chars)
     }
 
+    /**
+     * Detects garbled OCR noise from artwork, borders, barcodes, or metallic glare (e.g. "r n a",
+     * "IIll11II", "XQW", "bcdfghjk") while preserving legitimate words, names, dates, phones,
+     * card numbers, and standard uppercase acronyms.
+     */
+    internal fun isLikelyGibberishText(raw: String): Boolean {
+        val t = raw.trim()
+        if (t.isEmpty()) return true
+        val alnum = t.count { it.isLetterOrDigit() }
+        if (alnum == 0) return true
+        if (alnum == 1 && !t.first().isDigit()) return true
+        if (t.length >= 3 && alnum.toFloat() / t.length < 0.45f) return true
+
+        // Real phone numbers, dates, URLs, or numeric card IDs are never gibberish
+        if (DATE_REGEX.containsMatchIn(t) || PHONE_REGEX.containsMatchIn(t) || URL_REGEX.containsMatchIn(t)) {
+            return false
+        }
+        val digits = t.count { it.isDigit() }
+        val letters = t.count { it.isLetter() }
+        if (digits >= 4 && digits.toFloat() / alnum >= 0.70f) return false
+
+        val words = t.split(Regex("\\s+")).filter { it.isNotBlank() }
+        // Fragmented single-char gibberish like "r n a" or "i l o e"
+        if (words.size >= 3 && words.count { it.length == 1 } >= (words.size + 1) / 2) return true
+
+        // Repeated vertical-bar barcode illusions like "IIll11II" or "lIlIlIl"
+        val barChars = t.count { it in "Il1|!" }
+        if (t.length >= 5 && barChars.toFloat() / alnum >= 0.75f && digits < 6) return true
+
+        // Long alphabetic-only string with zero vowels (e.g. "bcdfghjk" or "XQWZ")
+        val vowels = "AEIOUYaeiouy"
+        if (words.size == 1 && letters >= 3 && digits == 0) {
+            val up = t.uppercase().filter { it.isLetter() }
+            if (up in VALID_SHORT_UPPER_ACRONYMS) return false
+            val vowelCount = up.count { it in vowels }
+            if (up.length >= 4 && vowelCount == 0) return true
+            if (up.length == 3 && vowelCount == 0 && t.any { it.isLowerCase() }) return true
+            if (up.length == 3 && vowelCount == 0 && up !in VALID_SHORT_UPPER_ACRONYMS) return true
+            // 5+ consecutive identical chars like "AAAAA" or "eeeee"
+            if (Regex("""(.)\1{4,}""").containsMatchIn(up)) return true
+        }
+
+        // Mixed-case erratic glitch inside a single word like "aBcDeFg"
+        if (words.size == 1 && t.length >= 5 && digits == 0) {
+            var caseSwitches = 0
+            for (i in 1 until t.length) {
+                if (t[i].isLetter() && t[i - 1].isLetter() && t[i].isUpperCase() != t[i - 1].isUpperCase()) {
+                    caseSwitches++
+                }
+            }
+            if (caseSwitches >= 3) return true
+        }
+        return false
+    }
+
     private fun isOcrNoiseLine(line: VisualOcrLine): Boolean {
         val t = line.text.trim()
         if (t.isEmpty()) return true
@@ -617,6 +714,7 @@ object CardOcrEngine {
         if (t.length <= 2 && line.confidence < 0.72f && line.passAgreementCount < 2) return true
         // Reject mostly-punctuation lines like "--- . ,"
         if (alnum.toFloat() / t.length < 0.45f && t.length >= 3) return true
+        if (isLikelyGibberishText(t)) return true
         return false
     }
 
@@ -1181,6 +1279,7 @@ object CardOcrEngine {
     private fun isValidFieldValue(raw: String, compactNum: String): Boolean {
         val v = raw.trim()
         if (v.isBlank() || v.length > 26) return false
+        if (isLikelyGibberishText(v)) return false
         val up = v.uppercase()
         if (up in INVALID_FIELD_VALUES) return false
         if (up.replace(" ", "") == compactNum && compactNum.isNotBlank()) return false
@@ -1244,6 +1343,7 @@ object CardOcrEngine {
         val t = text.trim()
         if (t.length < 2) return false
         if (t.count { it.isLetter() } < 2) return false
+        if (isLikelyGibberishText(t)) return false
         if (detectedNumber.isNotBlank() && t.replace(" ", "").equals(detectedNumber.replace(" ", ""), ignoreCase = true)) {
             return false
         }

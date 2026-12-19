@@ -4,11 +4,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
+import com.example.data.model.AnchorKind
 import com.example.data.model.BarcodeType
+import com.example.data.model.CardAnchorBox
 import com.example.data.model.CardColorLayout
 import com.example.data.model.CardFontStyle
+import com.example.data.model.CardTextPlacement
 import com.example.data.model.PassCategory
 import com.example.data.model.PatternMotif
 import com.google.android.gms.tasks.Task
@@ -23,8 +27,11 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 data class ClonedCardData(
@@ -57,6 +64,17 @@ data class ClonedCardData(
     val dbRibbonStyle: String = "",
     val dbIssuerPlacement: String = "",
     val dbSymbolStyle: String = "",
+    val frontArtworkPath: String = "",
+    val backArtworkPath: String = "",
+    val frontTextBlocks: List<CardTextPlacement> = emptyList(),
+    val backTextBlocks: List<CardTextPlacement> = emptyList(),
+    val frontAnchors: List<CardAnchorBox> = emptyList(),
+    val backAnchors: List<CardAnchorBox> = emptyList(),
+    val detectedNetwork: String = "",
+    val useInpaintedArtwork: Boolean = false,
+    val perspectiveWarped: Boolean = false,
+    val glareRemovedFrames: Int = 1,
+    val activeModelsSummary: String = "",
     val rawFrontOcrLines: List<String>,
     val rawBackOcrLines: List<String>,
     val summaryMessage: String
@@ -97,14 +115,53 @@ object CardCloneAnalyzer {
         frontBitmap: Bitmap,
         backBitmap: Bitmap?,
         context: Context? = null
+    ): ClonedCardData = analyzeFrontAndBackFrames(
+        frontFrames = listOf(frontBitmap),
+        backFrames = backBitmap?.let { listOf(it) } ?: emptyList(),
+        context = context
+    )
+
+    /**
+     * Full 4-Stage Embedded ML + CV Dual-Sided Card Cloning Pipeline:
+     * 1. Card Detection, Perspective Homography Unwarping (OpenCV + DeepLabV3 -> exact ISO 1024x646)
+     *    & Multi-Frame ORB+RANSAC Glare Removal.
+     * 2. Bounding-Box OCR (ML Kit), Exact Barcode/QR Capture, EfficientDet-Lite0 Anchor Detection,
+     *    BIN/IIN Payment Network Lookup, and Snapped Text Layout Placements.
+     * 3. On-Device Background Cleanup Inpainting via Embedded MI-GAN 512 FP16 (LiteRT GPU/CPU)
+     *    with multi-scale harmonic pyramid fallback, saved as clean 1024x646 PNG artwork.
+     * 4. Outputs layered metadata ready for the OpenGL ES 2.0 Metallic/Roughness PBR 3D Renderer.
+     */
+    suspend fun analyzeFrontAndBackFrames(
+        frontFrames: List<Bitmap>,
+        backFrames: List<Bitmap> = emptyList(),
+        context: Context? = null
     ): ClonedCardData = withContext(Dispatchers.Default) {
+        require(frontFrames.isNotEmpty()) { "At least one front frame is required" }
+
         // Ensure 100,000-card design/style/symbol/placement database is ready offline
         CardDesignDatabase.ensureLoaded(context)
 
-        val safeFront = ensureSoftwareArgb(frontBitmap)
-        val safeBack = backBitmap?.let { ensureSoftwareArgb(it) }
+        val safeFrontInputs = frontFrames.map { ensureSoftwareArgb(it) }
+        val safeBackInputs = backFrames.map { ensureSoftwareArgb(it) }
 
-        // 1. Multi-pass preprocessed OCR + Strict 2D-first Barcode scanning on FRONT and BACK
+        // ── STAGE 1: Perspective Homography Unwarping (OpenCV + DeepLabV3) & Multi-Frame Glare Removal ──
+        val frontWarped = CardGeometryEngine.fuseMultiFrameAntiGlareWithMl(safeFrontInputs, context)
+        val backWarped = if (safeBackInputs.isNotEmpty()) {
+            CardGeometryEngine.fuseMultiFrameAntiGlareWithMl(safeBackInputs, context)
+        } else null
+
+        val safeFront = frontWarped.bitmap
+        val safeBack = backWarped?.bitmap
+
+        // Recycle temporary input copies (never recycling caller's original bitmaps)
+        safeFrontInputs.forEachIndexed { idx, bmp ->
+            if (bmp !== frontFrames[idx] && bmp !== safeFront && !bmp.isRecycled) runCatching { bmp.recycle() }
+        }
+        safeBackInputs.forEachIndexed { idx, bmp ->
+            if (bmp !== backFrames[idx] && bmp !== safeBack && !bmp.isRecycled) runCatching { bmp.recycle() }
+        }
+
+        // ── STAGE 2: Multi-Pass Bounding-Box OCR + 2D-First Barcode + EfficientDet-Lite0 + BIN Vectors ──
         val frontScan = runVisionScan(safeFront)
         val backScan = safeBack?.let { runVisionScan(it) }
 
@@ -113,7 +170,6 @@ object CardCloneAnalyzer {
         val frontBarcode = frontScan.barcode
         val backBarcode = backScan?.barcode
 
-        // 2. Geometry-aware semantic parsing (zero scrambled lines, zero truncated card numbers)
         val parsed = CardOcrEngine.parseCardFromVisualLines(
             frontLines = frontVisualLines,
             backLines = backVisualLines,
@@ -121,20 +177,143 @@ object CardCloneAnalyzer {
             backBarcode = backBarcode
         )
 
-        // 3. Strictly visual physical hardware detection (NEVER inferred from OCR words!)
-        val hasChip = detectPhysicalChipOnFront(safeFront, frontScan.allExcludedRects)
+        val frontTexts = frontVisualLines.map { it.text }
+        val backTexts = backVisualLines.map { it.text }
+
+        // Quick Win #2: BIN/IIN + OCR payment network recognition (for crisp vector logo replacement)
+        val binLookup = CardFeatureAndBinEngine.identifyBinAndNetwork(
+            detectedNumber = parsed.detectedNumber,
+            ocrTexts = frontTexts + backTexts
+        )
+
+        // Run embedded EfficientDet-Lite0 on warped front card for neural chip/emblem/logo proposals
+        val frontMlDetections = if (context != null) {
+            CardMlModelsEngine.detectObjectsWithEfficientDet(context, safeFront)
+        } else emptyList()
+
+        // Detect exact physical anchors (EMV chip, contactless, network logo, 2D/1D barcode boxes)
+        val frontAnchors = CardFeatureAndBinEngine.detectAnchorFeatures(
+            warpedBitmap = safeFront,
+            visualLines = frontVisualLines,
+            barcode = frontBarcode,
+            barcodeExcludedRects = frontScan.barcodeExcludedRects,
+            detectedNetwork = binLookup.network,
+            isFront = true,
+            mlDetections = frontMlDetections
+        )
+        val backAnchors = if (safeBack != null && backScan != null) {
+            CardFeatureAndBinEngine.detectAnchorFeatures(
+                warpedBitmap = safeBack,
+                visualLines = backVisualLines,
+                barcode = backBarcode,
+                barcodeExcludedRects = backScan.barcodeExcludedRects,
+                detectedNetwork = "",
+                isFront = false
+            )
+        } else emptyList()
+
+        // Strictly visual physical hardware detection (NEVER fabricated when absent!)
+        val hasChipAnchor = frontAnchors.any { it.kind == AnchorKind.EMV_CHIP }
+        val hasChip = hasChipAnchor || detectPhysicalChipOnFront(safeFront, frontScan.allExcludedRects)
         val visualMagstripeDetected = safeBack?.let { detectMagstripeOnBack(it) } ?: false
+
+        // Build baseline-snapped, margin-aligned exact normalized text placements for 3D PBR rendering
+        val frontNetworkAnchor = frontAnchors.firstOrNull { it.kind == AnchorKind.NETWORK_LOGO }
+        val frontTextBlocks = CardFeatureAndBinEngine.buildSnappedTextPlacements(
+            warpedBitmap = safeFront,
+            visualLines = frontVisualLines,
+            detectedNumber = parsed.detectedNumber,
+            issuer = parsed.issuer,
+            title = parsed.title,
+            subtitle = parsed.subtitle,
+            replacedNetworkBox = frontNetworkAnchor,
+            isFront = true
+        )
+        val backTextBlocks = if (safeBack != null) {
+            CardFeatureAndBinEngine.buildSnappedTextPlacements(
+                warpedBitmap = safeBack,
+                visualLines = backVisualLines,
+                detectedNumber = parsed.detectedNumber,
+                issuer = parsed.issuer,
+                title = parsed.title,
+                subtitle = parsed.subtitle,
+                replacedNetworkBox = null,
+                isFront = false
+            )
+        } else emptyList()
+
+        // ── STAGE 3: Embedded MI-GAN 512 FP16 LiteRT Inpainting (Strips Text/Chip/Logo/Barcodes) ──
+        val frontMaskBoxes = buildList {
+            frontTextBlocks.forEach { tb ->
+                add(RectF(tb.normX, tb.normY, tb.normX + tb.normW, tb.normY + tb.normH))
+            }
+            // Mask detected OCR lines that were filtered as network wordmarks too
+            frontAnchors.forEach { a ->
+                if (a.kind == AnchorKind.EMV_CHIP ||
+                    a.kind == AnchorKind.CONTACTLESS ||
+                    a.kind == AnchorKind.NETWORK_LOGO ||
+                    a.kind == AnchorKind.BARCODE_2D ||
+                    a.kind == AnchorKind.BARCODE_1D
+                ) {
+                    add(RectF(a.normX, a.normY, a.normX + a.normW, a.normY + a.normH))
+                }
+            }
+        }
+        val backMaskBoxes = buildList {
+            backTextBlocks.forEach { tb ->
+                add(RectF(tb.normX, tb.normY, tb.normX + tb.normW, tb.normY + tb.normH))
+            }
+            backAnchors.forEach { a ->
+                add(RectF(a.normX, a.normY, a.normX + a.normW, a.normY + a.normH))
+            }
+            if (visualMagstripeDetected) {
+                add(RectF(0.0f, 0.08f, 1.0f, 0.28f))
+            }
+        }
+
+        val artId = UUID.randomUUID().toString().take(12)
+        val (cleanFrontArtwork, frontUsedMiGan) = CardInpaintingEngine.inpaintCardArtworkAsync(
+            context = context,
+            warpedSource = safeFront,
+            maskNormBoxes = frontMaskBoxes
+        )
+        val frontArtworkPath = CardInpaintingEngine.saveInpaintedArtwork(
+            context = context,
+            bitmap = cleanFrontArtwork,
+            fileName = "card_${artId}_front.png"
+        )
+        if (cleanFrontArtwork !== safeFront && !cleanFrontArtwork.isRecycled) {
+            runCatching { cleanFrontArtwork.recycle() }
+        }
+
+        var backArtworkPath = ""
+        if (safeBack != null) {
+            val (cleanBackArtwork, _) = CardInpaintingEngine.inpaintCardArtworkAsync(
+                context = context,
+                warpedSource = safeBack,
+                maskNormBoxes = backMaskBoxes
+            )
+            backArtworkPath = CardInpaintingEngine.saveInpaintedArtwork(
+                context = context,
+                bitmap = cleanBackArtwork,
+                fileName = "card_${artId}_back.png"
+            )
+            if (cleanBackArtwork !== safeBack && !cleanBackArtwork.isRecycled) {
+                runCatching { cleanBackArtwork.recycle() }
+            }
+        }
+
+        // Release idle LiteRT workspaces to free GPU/RAM for OpenGL ES 3D card rendering
+        CardMlModelsEngine.releaseIdleModels()
 
         // 4. Extract 3-color palette, spatial layout, matched style (1..100), and form factor (1..10)
         val skin = HoloSkinExtractor.extractSkinFromBitmap(safeFront, parsed.category)
 
         // 5. Query the 100,000-Card Design, Style, Symbol & Placement Database!
-        val frontTexts = frontVisualLines.map { it.text }
-        val backTexts = backVisualLines.map { it.text }
         val dbMatch = CardDesignDatabase.matchCardDesign(
             frontTexts = frontTexts,
             backTexts = backTexts,
-            issuer = parsed.issuer,
+            issuer = parsed.issuer.ifBlank { binLookup.issuerHint },
             title = parsed.title,
             subtitle = parsed.subtitle,
             category = parsed.category,
@@ -153,14 +332,26 @@ object CardCloneAnalyzer {
                 }
             }
             if (hasChip) {
-                add(
-                    Rect(
-                        (safeFront.width * 0.08f).toInt(),
-                        (safeFront.height * 0.30f).toInt(),
-                        (safeFront.width * 0.30f).toInt(),
-                        (safeFront.height * 0.60f).toInt()
+                val chipAnchor = frontAnchors.firstOrNull { it.kind == AnchorKind.EMV_CHIP }
+                if (chipAnchor != null) {
+                    add(
+                        Rect(
+                            (chipAnchor.normX * safeFront.width).toInt(),
+                            (chipAnchor.normY * safeFront.height).toInt(),
+                            ((chipAnchor.normX + chipAnchor.normW) * safeFront.width).toInt(),
+                            ((chipAnchor.normY + chipAnchor.normH) * safeFront.height).toInt()
+                        )
                     )
-                )
+                } else {
+                    add(
+                        Rect(
+                            (safeFront.width * 0.08f).toInt(),
+                            (safeFront.height * 0.30f).toInt(),
+                            (safeFront.width * 0.30f).toInt(),
+                            (safeFront.height * 0.60f).toInt()
+                        )
+                    )
+                }
             }
         }
         val extractedSymbol = CardSymbolExtractor.extractCustomSymbol(
@@ -170,8 +361,8 @@ object CardCloneAnalyzer {
             accentHex = skin.accentHex
         )
 
-        if (safeFront !== frontBitmap) runCatching { safeFront.recycle() }
-        if (safeBack != null && safeBack !== backBitmap) runCatching { safeBack.recycle() }
+        if (!safeFront.isRecycled) runCatching { safeFront.recycle() }
+        if (safeBack != null && !safeBack.isRecycled) runCatching { safeBack.recycle() }
 
         val detectedFontStyle = HoloSkinExtractor.classifyFontStyle(
             ocrLines = frontTexts,
@@ -196,7 +387,6 @@ object CardCloneAnalyzer {
         val finalStyleId = if (strongBrandMatch && dbRec != null) dbRec.styleId else skin.matchedStyleId
         val finalFormFactor = if (strongBrandMatch && dbRec != null) dbRec.formFactorIndex else skin.matchedFormFactorIndex
 
-        // Never let a corner brand logo drift into the center; guide anchor using 100k DB when matched!
         val extractedIsCenterDrift = extractedSymbol != null &&
             extractedSymbol.normX in 0.34f..0.66f &&
             extractedSymbol.normY in 0.30f..0.68f
@@ -219,17 +409,18 @@ object CardCloneAnalyzer {
             else -> 0.22f
         }
 
-        // Preserve brand mark in issuer if OCR missed stylized logo text (e.g. red "AAA" + "Hudson Valley")
-        val finalIssuer = if (strongBrandMatch && dbRec != null && dbRec.brand.isNotBlank()) {
-            val curIssuer = parsed.issuer.trim()
-            when {
-                curIssuer.isBlank() -> dbRec.brand
-                !curIssuer.contains(dbRec.brand, ignoreCase = true) && curIssuer.length <= 22 ->
-                    "${dbRec.brand} · $curIssuer"
-                else -> curIssuer
+        val finalIssuer = when {
+            strongBrandMatch && dbRec != null && dbRec.brand.isNotBlank() -> {
+                val curIssuer = parsed.issuer.trim()
+                when {
+                    curIssuer.isBlank() -> dbRec.brand
+                    !curIssuer.contains(dbRec.brand, ignoreCase = true) && curIssuer.length <= 22 ->
+                        "${dbRec.brand} · $curIssuer"
+                    else -> curIssuer
+                }
             }
-        } else {
-            parsed.issuer
+            parsed.issuer.isBlank() && binLookup.issuerHint.isNotBlank() -> binLookup.issuerHint
+            else -> parsed.issuer
         }
 
         val finalDbBrand = if (strongBrandMatch && dbRec != null) dbMatch.matchedLabel else ""
@@ -245,18 +436,29 @@ object CardCloneAnalyzer {
         }
         val finalDbSymbolStyle = if (strongBrandMatch && dbRec != null) dbRec.symbolStyle else ""
 
+        val mlStatus = CardMlModelsEngine.lastStatus
+        val modelTags = buildList {
+            if (frontWarped.usedOpenCv) add("OpenCV")
+            if (frontWarped.usedDeepLabMask || mlStatus.deepLabActive) add("DeepLabV3")
+            if (mlStatus.efficientDetActive) add("EfficientDet")
+            if (frontUsedMiGan) add("MI-GAN (${mlStatus.miganBackend})")
+        }
+        val activeModelsSummary = modelTags.joinToString(" · ")
+
         val summaryParts = buildList {
-            if (finalDbBrand.isNotBlank()) {
-                add("100K DB: ${finalDbBrand.take(22)}")
-            } else {
-                add(skin.matchedStyleName)
+            if (frontArtworkPath.isNotBlank()) {
+                add(if (frontUsedMiGan) "MI-GAN Inpainted" else "Inpainted Art")
             }
-            add("${skin.distinctColorCount} Colors")
-            if (extractedSymbol != null) add(extractedSymbol.label)
+            if (frontWarped.quadFound) add("ISO Unwarped")
+            if (frontWarped.glareRemovedFrames >= 2) add("${frontWarped.glareRemovedFrames}× Anti-Glare")
+            if (binLookup.network.isNotBlank()) add("${binLookup.network} Vector")
+            if (finalDbBrand.isNotBlank()) {
+                add("100K DB: ${finalDbBrand.take(18)}")
+            }
             if (parsed.detectedNumber.isNotBlank()) add("# ${parsed.detectedNumber.take(22)}")
             if (frontBarcode != null) add("Front ${frontBarcode.type.displayName}")
             if (backBarcode != null) add("Back ${backBarcode.type.displayName}")
-            if (hasChip) add("Chip")
+            if (hasChip) add("EMV Chip")
             if (visualMagstripeDetected) add("Magstripe")
         }
 
@@ -290,6 +492,17 @@ object CardCloneAnalyzer {
             dbRibbonStyle = finalDbRibbon,
             dbIssuerPlacement = finalDbIssuerPlacement,
             dbSymbolStyle = finalDbSymbolStyle,
+            frontArtworkPath = frontArtworkPath,
+            backArtworkPath = backArtworkPath,
+            frontTextBlocks = frontTextBlocks,
+            backTextBlocks = backTextBlocks,
+            frontAnchors = frontAnchors,
+            backAnchors = backAnchors,
+            detectedNetwork = binLookup.network,
+            useInpaintedArtwork = frontArtworkPath.isNotBlank(),
+            perspectiveWarped = frontWarped.quadFound,
+            glareRemovedFrames = frontWarped.glareRemovedFrames,
+            activeModelsSummary = activeModelsSummary,
             rawFrontOcrLines = parsed.cleanFrontNotes,
             rawBackOcrLines = parsed.cleanBackNotes,
             summaryMessage = summaryParts.joinToString(" · ")
@@ -413,7 +626,26 @@ object CardCloneAnalyzer {
 
         if (ocrBase !== bitmap) runCatching { ocrBase.recycle() }
 
-        val fusedLines = CardOcrEngine.fuseMultiPassLines(passResults)
+        val fusedLinesRaw = CardOcrEngine.fuseMultiPassLines(passResults)
+        // Filter out stray OCR hallucinated inside barcode/QR modules or clipped on extreme 2% outer edges
+        val fusedLines = fusedLinesRaw.filter { ln ->
+            val onExtremeEdge = ln.normRight < 0.025f || ln.normLeft > 0.975f ||
+                ln.normBottom < 0.025f || ln.normTop > 0.975f
+            if (onExtremeEdge) return@filter false
+            val lineBox = Rect(
+                (ln.normLeft * srcW).toInt(),
+                (ln.normTop * srcH).toInt(),
+                (ln.normRight * srcW).toInt(),
+                (ln.normBottom * srcH).toInt()
+            )
+            val lineArea = (lineBox.width() * lineBox.height()).coerceAtLeast(1)
+            val insideBarcode = barcodeExcluded.any { bc ->
+                val ix = min(lineBox.right, bc.right) - max(lineBox.left, bc.left)
+                val iy = min(lineBox.bottom, bc.bottom) - max(lineBox.top, bc.top)
+                ix > 0 && iy > 0 && (ix * iy).toFloat() / lineArea > 0.35f
+            }
+            !insideBarcode
+        }
         val textBoxes = fusedLines.map { ln ->
             Rect(
                 (ln.normLeft * srcW).toInt().coerceIn(0, srcW),

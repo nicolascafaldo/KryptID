@@ -489,6 +489,7 @@ private fun UnlockedKryptApp(
                 onClose = { showAddHub = false },
                 onSavePass = viewModel::savePass,
                 onCloneCardFromFrontAndBack = viewModel::cloneCardFromFrontAndBack,
+                onCloneCardFromFrontAndBackFrames = viewModel::cloneCardFromFrontAndBackFrames,
                 onCloneCardFromFrontAndBackUris = viewModel::cloneCardFromFrontAndBackUris,
                 onImportPassFile = viewModel::importPassFile
             )

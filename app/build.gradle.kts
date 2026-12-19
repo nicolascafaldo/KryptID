@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.kryptid.vxqrmn"
     minSdk = 24
     targetSdk = 36
-    versionCode = 17
-    versionName = "17.0"
+    versionCode = 20
+    versionName = "20.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -131,6 +131,9 @@ dependencies {
   implementation(libs.mlkit.barcode.scanning)
   implementation(libs.mlkit.text.recognition)
   implementation(libs.zxing.core)
+  implementation(libs.litert)
+  implementation(libs.litert.gpu)
+  implementation(libs.opencv)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

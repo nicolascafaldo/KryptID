@@ -61,6 +61,37 @@ enum class ShortcutTarget(val displayName: String) {
     NFC_SETTINGS("Android NFC Settings")
 }
 
+enum class AnchorKind {
+    EMV_CHIP,
+    CONTACTLESS,
+    NETWORK_LOGO,
+    BARCODE_2D,
+    BARCODE_1D
+}
+
+@JsonClass(generateAdapter = true)
+data class CardTextPlacement(
+    val text: String,
+    val role: String = "INFO", // ISSUER, NUMBER, HOLDER, DATE, FIELD, NOTE, TIER
+    val normX: Float,
+    val normY: Float,
+    val normW: Float,
+    val normH: Float,
+    val isEmbossed: Boolean = false,
+    val isMetallicInk: Boolean = false,
+    val colorHex: Long = 0xFF0E1118
+)
+
+@JsonClass(generateAdapter = true)
+data class CardAnchorBox(
+    val kind: AnchorKind,
+    val label: String = "",
+    val normX: Float,
+    val normY: Float,
+    val normW: Float,
+    val normH: Float
+)
+
 @JsonClass(generateAdapter = true)
 data class WalletPass(
     val id: String = UUID.randomUUID().toString(),
@@ -113,6 +144,14 @@ data class WalletPass(
     val dbRibbonStyle: String = "",
     val dbIssuerPlacement: String = "",
     val dbSymbolStyle: String = "",
+    val frontArtworkPath: String = "",
+    val backArtworkPath: String = "",
+    val frontTextBlocks: List<CardTextPlacement> = emptyList(),
+    val backTextBlocks: List<CardTextPlacement> = emptyList(),
+    val frontAnchors: List<CardAnchorBox> = emptyList(),
+    val backAnchors: List<CardAnchorBox> = emptyList(),
+    val detectedNetwork: String = "",
+    val useInpaintedArtwork: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

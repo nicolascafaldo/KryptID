@@ -99,10 +99,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.theme.LightInk
 import com.example.ui.theme.MarathonCobalt
 import com.example.ui.theme.MarathonVolt
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 import kotlin.math.abs
 
 /**
@@ -119,7 +124,8 @@ fun CardCaptureCameraStage(
     onRetakeFront: () -> Unit,
     onManualEntry: () -> Unit,
     onImportFile: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onCapturedFrames: ((List<Bitmap>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -133,9 +139,21 @@ fun CardCaptureCameraStage(
     }
     var permissionRequestedOnce by remember { mutableStateOf(false) }
     var isTakingPhoto by remember { mutableStateOf(false) }
+    var antiGlareBurstEnabled by remember { mutableStateOf(false) }
+    var burstFrameProgress by remember { mutableIntStateOf(0) }
     var captureError by remember { mutableStateOf<String?>(null) }
     var previewBounds by remember { mutableStateOf<ComposeRect?>(null) }
     var reticleBounds by remember { mutableStateOf<ComposeRect?>(null) }
+
+    fun deliverCapturedFrames(frames: List<Bitmap>) {
+        if (frames.isEmpty()) return
+        if (onCapturedFrames != null) {
+            onCapturedFrames(frames)
+        } else {
+            onCapturedBitmap(frames.first())
+            frames.drop(1).forEach { runCatching { if (!it.isRecycled) it.recycle() } }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -162,7 +180,7 @@ fun CardCaptureCameraStage(
                 val bmp = withContext(Dispatchers.IO) { decodeScaledSoftwareBitmap(context, uri) }
                 isTakingPhoto = false
                 if (bmp != null) {
-                    onCapturedBitmap(bmp)
+                    deliverCapturedFrames(listOf(bmp))
                 } else {
                     captureError = "Could not load selected photo. Try again."
                 }
@@ -205,12 +223,10 @@ fun CardCaptureCameraStage(
         }
     }
 
-    fun triggerShutter() {
-        if (!hasCameraPermission || isTakingPhoto) return
-        isTakingPhoto = true
-        captureError = null
-        val snapPreview = previewBounds
-        val snapReticle = reticleBounds
+    suspend fun captureSingleFrame(
+        snapPreview: ComposeRect?,
+        snapReticle: ComposeRect?
+    ): Pair<Bitmap?, String?> = suspendCancellableCoroutine { cont ->
         imageCapture.takePicture(
             captureExecutor,
             object : ImageCapture.OnImageCapturedCallback() {
@@ -220,24 +236,57 @@ fun CardCaptureCameraStage(
                     val croppedBmp = decodedResult?.let { (rawBmp, usedViewPortCrop) ->
                         cropBitmapStrictlyToCardReticle(rawBmp, snapPreview, snapReticle, usedViewPortCrop)
                     }
-                    ContextCompat.getMainExecutor(context).execute {
-                        isTakingPhoto = false
-                        if (croppedBmp != null) {
-                            onCapturedBitmap(croppedBmp)
-                        } else {
-                            captureError = "Could not process photo. Please retake."
-                        }
+                    if (cont.isActive) {
+                        cont.resume(croppedBmp to if (croppedBmp == null) "Could not process photo. Please retake." else null)
+                    } else {
+                        croppedBmp?.let { runCatching { if (!it.isRecycled) it.recycle() } }
                     }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
-                    ContextCompat.getMainExecutor(context).execute {
-                        isTakingPhoto = false
-                        captureError = exception.message ?: "Photo capture failed."
+                    if (cont.isActive) {
+                        cont.resume(null to (exception.message ?: "Photo capture failed."))
                     }
                 }
             }
         )
+    }
+
+    fun triggerShutter() {
+        if (!hasCameraPermission || isTakingPhoto) return
+        isTakingPhoto = true
+        captureError = null
+        val snapPreview = previewBounds
+        val snapReticle = reticleBounds
+        val targetCount = if (antiGlareBurstEnabled && onCapturedFrames != null) 3 else 1
+
+        scope.launch {
+            val captured = mutableListOf<Bitmap>()
+            var lastError: String? = null
+            try {
+                for (i in 1..targetCount) {
+                    burstFrameProgress = if (targetCount > 1) i else 0
+                    val (bmp, err) = captureSingleFrame(snapPreview, snapReticle)
+                    if (bmp != null) {
+                        captured += bmp
+                    } else if (err != null) {
+                        lastError = err
+                    }
+                    if (i < targetCount) {
+                        delay(190L)
+                    }
+                }
+            } finally {
+                burstFrameProgress = 0
+                isTakingPhoto = false
+            }
+
+            if (captured.isNotEmpty()) {
+                deliverCapturedFrames(captured)
+            } else {
+                captureError = lastError ?: "Could not process photo. Please retake."
+            }
+        }
     }
 
     fun launchPhotoPicker() {
@@ -458,13 +507,14 @@ fun CardCaptureCameraStage(
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
-                                    text = if (isCapturingBack) {
-                                        "Align BACK of card inside frame"
-                                    } else {
-                                        "Align FRONT of card inside frame"
+                                    text = when {
+                                        burstFrameProgress > 0 -> "ANTI-GLARE FRAME $burstFrameProgress / 3 · TILT SLIGHTLY"
+                                        antiGlareBurstEnabled -> "Hold steady & tilt slightly on shutter (3-frame anti-glare)"
+                                        isCapturingBack -> "Align BACK of card inside frame"
+                                        else -> "Align FRONT of card inside frame"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = if (burstFrameProgress > 0) MarathonVolt else Color.White,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
@@ -504,10 +554,20 @@ fun CardCaptureCameraStage(
                             )
                         }
 
+                        if (onCapturedFrames != null) {
+                            AntiGlareToggleChip(
+                                enabled = antiGlareBurstEnabled,
+                                onToggle = { antiGlareBurstEnabled = !antiGlareBurstEnabled },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
                         CaptureShutterButton(
                             isCapturingBack = isCapturingBack,
                             hasCameraPermission = hasCameraPermission,
                             isTakingPhoto = isTakingPhoto,
+                            burstLabel = if (burstFrameProgress > 0) "FRAME $burstFrameProgress/3" else null,
+                            antiGlareEnabled = antiGlareBurstEnabled && onCapturedFrames != null,
                             onClick = ::triggerShutter,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -635,13 +695,14 @@ fun CardCaptureCameraStage(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = if (isCapturingBack) {
-                                "Flip card over and align the BACK inside the frame"
-                            } else {
-                                "Align the FRONT of your card inside the frame"
+                            text = when {
+                                burstFrameProgress > 0 -> "ANTI-GLARE FRAME $burstFrameProgress / 3 · TILT SLIGHTLY"
+                                antiGlareBurstEnabled -> "Hold steady & tilt slightly on shutter (3-frame anti-glare)"
+                                isCapturingBack -> "Flip card over and align the BACK inside the frame"
+                                else -> "Align the FRONT of your card inside the frame"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
+                            color = if (burstFrameProgress > 0) MarathonVolt else Color.White,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
@@ -665,6 +726,14 @@ fun CardCaptureCameraStage(
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xFFFF6B4A),
                         textAlign = TextAlign.Center
+                    )
+                }
+
+                if (onCapturedFrames != null) {
+                    AntiGlareToggleChip(
+                        enabled = antiGlareBurstEnabled,
+                        onToggle = { antiGlareBurstEnabled = !antiGlareBurstEnabled },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
@@ -696,6 +765,8 @@ fun CardCaptureCameraStage(
                         isCapturingBack = isCapturingBack,
                         hasCameraPermission = hasCameraPermission,
                         isTakingPhoto = isTakingPhoto,
+                        burstLabel = if (burstFrameProgress > 0) "FRAME $burstFrameProgress/3" else null,
+                        antiGlareEnabled = antiGlareBurstEnabled && onCapturedFrames != null,
                         onClick = ::triggerShutter,
                         modifier = Modifier
                             .weight(1f)
@@ -807,10 +878,54 @@ private fun CaptureCancelCircleButton(onCancel: () -> Unit) {
 }
 
 @Composable
+private fun AntiGlareToggleChip(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(10.dp),
+        color = if (enabled) MarathonVolt.copy(alpha = 0.18f) else Color(0x99121620),
+        border = BorderStroke(
+            width = if (enabled) 1.6.dp else 1.dp,
+            color = if (enabled) MarathonVolt else Color.White.copy(alpha = 0.28f)
+        ),
+        modifier = modifier
+            .height(48.dp)
+            .testTag("capture_antiglare_toggle")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AutoFixHigh,
+                contentDescription = "Toggle 3-Frame Anti-Glare Fusion",
+                tint = if (enabled) MarathonVolt else Color.White.copy(alpha = 0.8f),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (enabled) "ANTI-GLARE 3× BURST · ON" else "ANTI-GLARE 3× BURST · OFF",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) MarathonVolt else Color.White.copy(alpha = 0.88f),
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
 private fun CaptureShutterButton(
     isCapturingBack: Boolean,
     hasCameraPermission: Boolean,
     isTakingPhoto: Boolean,
+    burstLabel: String? = null,
+    antiGlareEnabled: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -830,6 +945,14 @@ private fun CaptureShutterButton(
                 strokeWidth = 2.5.dp,
                 color = if (isCapturingBack) Color.White else LightInk
             )
+            if (burstLabel != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = burstLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
         } else {
             Icon(
                 imageVector = Icons.Filled.PhotoCamera,
@@ -838,7 +961,12 @@ private fun CaptureShutterButton(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (isCapturingBack) "CAPTURE BACK" else "CAPTURE FRONT",
+                text = when {
+                    antiGlareEnabled && isCapturingBack -> "BURST BACK (3×)"
+                    antiGlareEnabled -> "BURST FRONT (3×)"
+                    isCapturingBack -> "CAPTURE BACK"
+                    else -> "CAPTURE FRONT"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.ExtraBold
             )
